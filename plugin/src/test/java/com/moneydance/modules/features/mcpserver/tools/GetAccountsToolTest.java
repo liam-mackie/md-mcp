@@ -179,4 +179,96 @@ public class GetAccountsToolTest {
         assertNotNull(response);
         assertTrue(response.contains("Batch Bank"), "Response should contain Batch Bank name");
     }
+
+    @Test
+    void testSecurityAccountIsExcluded() {
+        AccountBook book = AccountBook.nullAccountBook();
+        assertNotNull(book);
+        
+        try {
+            java.lang.reflect.Field currenciesField = null;
+            for (java.lang.reflect.Field f : AccountBook.class.getDeclaredFields()) {
+                if (f.getType().equals(CurrencyTable.class)) {
+                    currenciesField = f;
+                    break;
+                }
+            }
+            if (currenciesField != null) {
+                currenciesField.setAccessible(true);
+                CurrencyTable table = new CurrencyTable(book);
+                currenciesField.set(book, table);
+                
+                CurrencyType usd = new CurrencyType(table);
+                usd.setName("USD");
+                usd.setIdString("USD");
+                table.setBaseType(usd);
+            }
+
+            java.lang.reflect.Field txSetField = null;
+            for (java.lang.reflect.Field f : AccountBook.class.getDeclaredFields()) {
+                if (f.getType().equals(TransactionSet.class)) {
+                    txSetField = f;
+                    break;
+                }
+            }
+            if (txSetField != null) {
+                txSetField.setAccessible(true);
+                TransactionSet txSet = new TransactionSet(book);
+                txSetField.set(book, txSet);
+            }
+        } catch (Exception e) {
+            fail("Failed to setup mock book: " + e.getMessage());
+        }
+
+        Account root = new Account(book);
+        root.setAccountType(Account.AccountType.ROOT);
+        book.setRootAccount(root);
+
+        Account bank = new Account(book);
+        bank.setAccountType(Account.AccountType.BANK);
+        bank.setAccountName("Checking Account");
+        injectAccount(book, root, bank);
+
+        Account investment = new Account(book);
+        investment.setAccountType(Account.AccountType.INVESTMENT);
+        investment.setAccountName("Investment Account");
+        injectAccount(book, root, investment);
+
+        Account security = new Account(book);
+        security.setAccountType(Account.AccountType.SECURITY);
+        security.setAccountName("Apple Stock Holding");
+        injectAccount(book, investment, security);
+
+        FeatureModuleContext mockContext = (FeatureModuleContext) java.lang.reflect.Proxy.newProxyInstance(
+            FeatureModuleContext.class.getClassLoader(),
+            new Class<?>[] { FeatureModuleContext.class },
+            new java.lang.reflect.InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
+                    if (method.getName().equals("getCurrentAccountBook")) return book;
+                    if (method.getName().equals("getRootAccount")) return root;
+                    return null;
+                }
+            }
+        );
+
+        GetAccountsTool tool = new GetAccountsTool();
+        
+        System.out.println("=== ITERATING ROOT DESCENDANTS IN TEST ===");
+        AccountIterator testIt = new AccountIterator(root);
+        while (testIt.hasNext()) {
+            Account a = testIt.next();
+            System.out.println("Test iterator visited: " + a.getFullAccountName() + " (type=" + a.getAccountType() + ")");
+        }
+        System.out.println("==========================================");
+
+        String response = tool.execute("{}", mockContext);
+        System.out.println("RESPONSE: " + response);
+        
+        assertNotNull(response);
+        assertTrue(response.contains("Checking Account"), "Response must contain checking account");
+        assertFalse(response.contains("Investment Account:USD"), "Response must NOT contain security holding");
+    }
 }
+
+

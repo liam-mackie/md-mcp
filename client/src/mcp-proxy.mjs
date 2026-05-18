@@ -20,6 +20,23 @@ const rl = createInterface({
     terminal: false
 });
 
+// Explicitly exit when stdin is closed (parent process exits)
+rl.on('close', () => {
+    console.error("[Moneydance Bridge] Stdin closed. Exiting proxy.");
+    process.exit(0);
+});
+
+// Handle termination signals cleanly
+process.on('SIGTERM', () => {
+    console.error("[Moneydance Bridge] SIGTERM received. Exiting proxy.");
+    process.exit(0);
+});
+
+process.on('SIGINT', () => {
+    console.error("[Moneydance Bridge] SIGINT received. Exiting proxy.");
+    process.exit(0);
+});
+
 // Process each line (MCP message)
 rl.on('line', async (line) => {
     if (!line.trim()) return;

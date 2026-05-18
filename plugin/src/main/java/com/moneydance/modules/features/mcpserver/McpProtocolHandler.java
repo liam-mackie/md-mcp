@@ -26,12 +26,13 @@ public class McpProtocolHandler {
     }
 
     public String handleRequest(String requestBody) {
+        String id = null;
         try {
+            id = JsonParser.getValue(requestBody, "id");
             String method = JsonParser.getString(requestBody, "method");
-            String id = JsonParser.getValue(requestBody, "id");
 
             if (id == null || id.isEmpty() || "null".equals(id)) {
-                McpLogger.log("Notification received: " + method);
+                McpLogger.log("Notification received: " + (method != null ? method : "unknown"));
                 return "";
             }
 
@@ -51,7 +52,8 @@ public class McpProtocolHandler {
         } catch (Throwable t) {
             McpLogger.log("Critical error handling request: " + t.toString());
             t.printStackTrace(System.err);
-            return jsonRpcError(null, -32603, "Internal error: " + t.toString());
+            String responseId = (id != null && !id.isEmpty() && !"null".equals(id)) ? id : "\"-1\"";
+            return jsonRpcError(responseId, -32603, "Internal error: " + t.toString());
         }
     }
 

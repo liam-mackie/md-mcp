@@ -81,4 +81,22 @@ public class AccountHelperTest {
         assertEquals(Account.AccountType.values().length, covered,
             "AccountType enum has changed — update classification lists");
     }
+
+    @Test
+    void testShouldIncludeInNetWorthRespectsFlag() {
+        com.infinitekind.moneydance.model.AccountBook book = com.infinitekind.moneydance.model.AccountBook.nullAccountBook();
+        assertNotNull(book);
+        Account acct = new Account(book);
+        acct.setAccountType(Account.AccountType.BANK);
+        acct.setAccountName("Include Test");
+        
+        // By default, accounts should be included
+        assertTrue(acct.getIncludeInNetWorth(), "By default, include in net worth should be true");
+        assertTrue(AccountHelper.shouldIncludeInNetWorth(acct), "AccountHelper should include it");
+        
+        // If excluded in Moneydance GUI, should be excluded by AccountHelper too
+        acct.setIncludeInNetWorth(false);
+        assertFalse(acct.getIncludeInNetWorth(), "Flag should now be false");
+        assertFalse(AccountHelper.shouldIncludeInNetWorth(acct), "AccountHelper must exclude it when includeInNetWorth is false");
+    }
 }

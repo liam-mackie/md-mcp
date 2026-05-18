@@ -28,7 +28,7 @@ public class GetNetWorthTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Returns total assets, liabilities, and net worth. Can be queried for a specific date or specific accounts. NOTE: To get detailed individual historical account balances, use 'get_accounts'. Use 'get_net_worth' only for high-level total portfolio valuation.";
+        return "Calculates aggregate net worth, assets, and liabilities. WARNING: If the query is restricted to a specific type (e.g., 'investment accounts' or 'liquid net worth'), you MUST call 'get_accounts' first to discover target IDs/types, filter them, and supply them in 'account_ids'. Never query 'get_net_worth' without 'account_ids' if the scope is restricted.";
     }
 
     @Override
@@ -37,7 +37,7 @@ public class GetNetWorthTool implements McpTool {
                 "\"type\":\"object\"," +
                 "\"properties\":{" +
                 "\"as_of_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD)\"}," +
-                "\"account_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional list of account UUIDs\"}" +
+                "\"account_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional list of account UUIDs. If you only want the net worth of a specific subset (e.g. investment accounts), you must first discover target UUIDs using 'get_accounts' and supply them here.\"}" +
                 "}" +
                 "}";
     }
@@ -51,8 +51,45 @@ public class GetNetWorthTool implements McpTool {
         String isoDate = JsonParser.getString(paramsJson, "as_of_date");
         int mdDate = isoDate != null ? DateUtil.decodeIsoDate(isoDate) : 0;
         
-        String accountIdsJson = JsonParser.getValue(paramsJson, "account_ids");
-        Set<String> targetIds = parseIdList(accountIdsJson);
+        boolean isFiltered = false;
+        Set<String> targetIds = new HashSet<>();
+        Object parsedParams = JsonParser.parse(paramsJson);
+        if (parsedParams instanceof Map) {
+            Map<?, ?> paramsMap = (Map<?, ?>) parsedParams;
+            Object idsVal = paramsMap.get("account_ids");
+            if (idsVal == null) {
+                idsVal = paramsMap.get("account_id");
+            }
+            if (idsVal != null) {
+                isFiltered = true;
+                if (idsVal instanceof List) {
+                    for (Object item : (List<?>) idsVal) {
+                        String cleaned = cleanUuid(String.valueOf(item));
+                        if (cleaned != null && !cleaned.isEmpty()) {
+                            targetIds.add(cleaned);
+                        }
+                    }
+                } else {
+                    String cleaned = cleanUuid(String.valueOf(idsVal));
+                    if (cleaned != null && !cleaned.isEmpty()) {
+                        targetIds.add(cleaned);
+                    }
+                }
+            }
+        }
+
+        Set<String> expandedTargetIds = null;
+        if (isFiltered) {
+            expandedTargetIds = new HashSet<>();
+            for (String id : targetIds) {
+                Account targetAcct = findAccountByUUID(book.getRootAccount(), id);
+                if (targetAcct != null) {
+                    expandedTargetIds.addAll(com.moneydance.modules.features.mcpserver.utils.AccountHelper.getAccountAndDescendants(targetAcct));
+                } else {
+                    McpLogger.log("Warning: Account ID not found in book: " + id);
+                }
+            }
+        }
 
         com.infinitekind.moneydance.model.CurrencyType base = book.getCurrencies().getBaseType();
         long totalAssets = 0;
@@ -68,7 +105,7 @@ public class GetNetWorthTool implements McpTool {
             McpLogger.log("Calculating balance for: " + acct.getFullAccountName());
             
             // Skip if we have a target list and this account isn't in it
-            if (targetIds != null && !targetIds.isEmpty() && !targetIds.contains(acct.getUUID())) {
+            if (isFiltered && !expandedTargetIds.contains(acct.getUUID())) {
                 continue;
             }
 
@@ -86,8 +123,13 @@ public class GetNetWorthTool implements McpTool {
                 
                 com.infinitekind.moneydance.model.CurrencyType acctCurrency = acct.getCurrencyType();
                 if (acctCurrency != null) {
-                    long valueInBase = com.infinitekind.moneydance.model.CurrencyUtil.convertValue(
-                        balance, acctCurrency, base, conversionDate);
+                    long valueInBase;
+                    if (acctCurrency.getIDString().equals(base.getIDString())) {
+                        valueInBase = balance;
+                    } else {
+                        valueInBase = com.infinitekind.moneydance.model.CurrencyUtil.convertValue(
+                            balance, acctCurrency, base, conversionDate);
+                    }
                     
                     if (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct)) {
                         totalAssets += valueInBase;
@@ -116,16 +158,30 @@ public class GetNetWorthTool implements McpTool {
     }
 
 
-    private Set<String> parseIdList(String jsonArray) {
-        if (jsonArray == null || jsonArray.trim().isEmpty()) return null;
-        Object parsed = JsonParser.parse(jsonArray);
-        if (!(parsed instanceof List)) return null;
-        
-        Set<String> ids = new HashSet<>();
-        for (Object item : (List<?>) parsed) {
-            ids.add(String.valueOf(item));
+    private String cleanUuid(String uuid) {
+        if (uuid == null) return null;
+        uuid = uuid.trim();
+        if (uuid.startsWith("\"") && uuid.endsWith("\"") && uuid.length() > 1) {
+            uuid = uuid.substring(1, uuid.length() - 1);
         }
-        return ids;
+        if (uuid.startsWith("'") && uuid.endsWith("'") && uuid.length() > 1) {
+            uuid = uuid.substring(1, uuid.length() - 1);
+        }
+        return uuid.trim();
+    }
+
+    private Account findAccountByUUID(Account root, String uuid) {
+        if (root == null || uuid == null) return null;
+        if (uuid.equals(root.getUUID())) return root;
+        com.infinitekind.moneydance.model.AccountIterator it = 
+            new com.infinitekind.moneydance.model.AccountIterator(root);
+        while (it.hasNext()) {
+            Account acct = it.next();
+            if (uuid.equals(acct.getUUID())) {
+                return acct;
+            }
+        }
+        return null;
     }
 
 }

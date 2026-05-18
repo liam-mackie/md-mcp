@@ -20,7 +20,7 @@ public class GetAccountsTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Lists all accounts (bank, credit card, investment, loan, asset) with their balances, status, and metadata (ticker, account number, notes). Supports historical dates and balance types.";
+        return "Lists all accounts (bank, credit card, investment, loan, asset) with their balances, status, and metadata (ticker, account number, notes). Supports historical dates and balance types. Use this tool to discover account IDs, types (e.g., to identify investment or credit card accounts), and details before performing scoped calculations or operations on a subset of accounts.";
     }
 
     @Override
@@ -61,28 +61,8 @@ public class GetAccountsTool implements McpTool {
 
         CurrencyType base = book.getCurrencies().getBaseType();
         JsonArrayBuilder accountsArray = new JsonArrayBuilder();
-        
-        // Pre-collect all accounts in the book
-        java.util.Set<Account> allAccounts = new java.util.HashSet<>();
-        AccountIterator itAll = new AccountIterator(book.getRootAccount());
-        while (itAll.hasNext()) {
-            allAccounts.add(itAll.next());
-        }
-
-        // Batch precompute all balances in a single pass using May 2026 Expert Mirror API
-        NetWorthCalculator.AccountBalancesByAsOfDates batchBalances = null;
-        if (!clearedOnly) {
-            batchBalances = NetWorthCalculator.computeAccountBalancesByAsOfDates(
-                book,
-                allAccounts,
-                new int[]{mdDate},
-                (java.lang.Integer) null,
-                true,
-                false
-            );
-        }
-
         AccountIterator it = new AccountIterator(book.getRootAccount());
+
         while (it.hasNext()) {
             Account acct = it.next();
             
@@ -91,7 +71,7 @@ public class GetAccountsTool implements McpTool {
             if (!includeHidden && acct.getHideOnHomePage()) continue;
 
             if (isBalanceAccount(acct)) {
-                accountsArray.addObject(accountToJson(acct, book, mdDate, clearedOnly, base, batchBalances));
+                accountsArray.addObject(accountToJson(acct, book, mdDate, clearedOnly, base));
             }
         }
 
@@ -109,32 +89,15 @@ public class GetAccountsTool implements McpTool {
      * Extracted for unit testing without FeatureModuleContext.
      */
     public JsonObjectBuilder accountToJson(Account acct, AccountBook book, int mdDate, boolean clearedOnly, CurrencyType base) {
-        return accountToJson(acct, book, mdDate, clearedOnly, base, null);
-    }
-
-    public JsonObjectBuilder accountToJson(
-        Account acct, 
-        AccountBook book, 
-        int mdDate, 
-        boolean clearedOnly, 
-        CurrencyType base,
-        NetWorthCalculator.AccountBalancesByAsOfDates batchBalances
-    ) {
         long balance;
         long recursiveBalanceBase;
         
-        if (batchBalances != null) {
-            TotalAmount ta = batchBalances.getBalance(acct);
-            balance = ta != null ? ta.getAmount() : 0;
-            recursiveBalanceBase = calculateRecursiveBalanceBase(acct, base, mdDate, batchBalances);
+        if (mdDate != DateUtil.getToday() || clearedOnly) {
+            balance = getSafeBalance(book, acct, mdDate, clearedOnly);
+            recursiveBalanceBase = calculateRecursiveBalanceBase(book, acct, mdDate, clearedOnly, base);
         } else {
-            if (mdDate != DateUtil.getToday() || clearedOnly) {
-                balance = getSafeBalance(book, acct, mdDate, clearedOnly);
-                recursiveBalanceBase = calculateRecursiveBalanceBase(book, acct, mdDate, clearedOnly, base);
-            } else {
-                balance = acct.getBalance();
-                recursiveBalanceBase = calculateRecursiveBalanceBase(book, acct, DateUtil.getToday(), false, base);
-            }
+            balance = acct.getBalance();
+            recursiveBalanceBase = calculateRecursiveBalanceBase(book, acct, DateUtil.getToday(), false, base);
         }
 
         long balanceBase = CurrencyUtil.convertValue(balance, acct.getCurrencyType(), base, mdDate);
@@ -221,26 +184,11 @@ public class GetAccountsTool implements McpTool {
         return totalBase;
     }
 
-    private long calculateRecursiveBalanceBase(
-        Account root, 
-        CurrencyType base, 
-        int date, 
-        NetWorthCalculator.AccountBalancesByAsOfDates batchBalances
-    ) {
-        TotalAmount ta = batchBalances.getBalance(root);
-        long balance = ta != null ? ta.getAmount() : 0;
-        long totalBase = CurrencyUtil.convertValue(balance, root.getCurrencyType(), base, date);
-        
-        for (int i = 0; i < root.getSubAccountCount(); i++) {
-            totalBase += calculateRecursiveBalanceBase(root.getSubAccount(i), base, date, batchBalances);
-        }
-        return totalBase;
-    }
-
 
     private boolean isBalanceAccount(Account acct) {
-        return com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct) ||
-               com.moneydance.modules.features.mcpserver.utils.AccountHelper.isLiability(acct);
+        return acct.getAccountType() != Account.AccountType.SECURITY &&
+               (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct) ||
+                com.moneydance.modules.features.mcpserver.utils.AccountHelper.isLiability(acct));
     }
 
 }
