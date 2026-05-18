@@ -30,8 +30,8 @@ public class GetSecurityPricesTool implements McpTool {
         return "{" +
                 "\"type\":\"object\"," +
                 "\"properties\":{" +
-                "\"ticker\":{\"type\":\"string\",\"description\":\"Ticker symbol of the security\"}," +
-                "\"security_id\":{\"type\":\"string\",\"description\":\"Optional UUID of the security\"}," +
+                "\"ticker\":{\"type\":\"string\",\"description\":\"Ticker symbol of the security. Either 'ticker' or 'security_id' must be provided.\"}," +
+                "\"security_id\":{\"type\":\"string\",\"description\":\"UUID of the security. Either 'ticker' or 'security_id' must be provided.\"}," +
                 "\"start_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD)\"}," +
                 "\"end_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD)\"}" +
                 "}," +

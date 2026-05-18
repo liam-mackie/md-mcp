@@ -28,7 +28,7 @@ public class GetNetWorthTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Returns total assets, liabilities, and net worth. Can be queried for a specific date or specific accounts.";
+        return "Returns total assets, liabilities, and net worth. Can be queried for a specific date or specific accounts. NOTE: To get detailed individual historical account balances, use 'get_accounts'. Use 'get_net_worth' only for high-level total portfolio valuation.";
     }
 
     @Override
