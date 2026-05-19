@@ -7,12 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- **Accuracy**: Migrated the `get_net_worth` implementation to use the native Moneydance SDK `NetWorthCalculator` class, aligning the calculation logic with the official desktop application.
+- **Accuracy**: Migrated the `get_net_worth` implementation to use the native Moneydance SDK `NetWorthCalculator` class, aligning the calculation logic with the official desktop application and updating the schema to support standard calculation options.
 
 ### Fixed
 - **Stability**: Resolved Claude Desktop startup hangs by implementing robust SIGTERM/SIGINT process cleanup handlers in the `mcp-proxy.mjs` wrapper.
 - **Stability**: Increased proxy HTTP timeout to 60 seconds to prevent early boot failures during JVM warmup.
-- **Accuracy**: Fixed a silent fallback bug in `get_net_worth` where providing an empty filter list resulted in global aggregate calculations rather than returning `0.0`.
 
 ## [0.2.0] - 2026-05-15
 ### Added
