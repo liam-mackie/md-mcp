@@ -1,4 +1,4 @@
-﻿# Moneydance MCP Release Automator
+# Moneydance MCP Release Automator
 # Usage: .\release.ps1 [-Version 0.2.0] [-Summary "Custom notes"]
 
 param(
@@ -13,6 +13,7 @@ $tagName = "v$Version"
 
 # Ensure UTF-8 for emojis
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 $changelogPath = "CHANGELOG.md"
 if (!(Test-Path $changelogPath)) {
@@ -56,22 +57,27 @@ git push origin main --tags
 if ($LASTEXITCODE -ne 0) { Write-Host "`n[ERROR] Pushing code/tags failed!" -ForegroundColor Red; exit }
 
 Write-Host "`n[4/4] Creating GitHub Release and uploading assets..." -ForegroundColor Cyan
+$rocket = [char]::ConvertFromUtf32(0x1F680)
+$book = [char]::ConvertFromUtf32(0x1F4D6)
+$sparkles = [char]::ConvertFromUtf32(0x2728)
+$package = [char]::ConvertFromUtf32(0x1F4E6)
+
 $notes = @"
-### ðŸš€ Welcome to the Moneydance MCP Bridge ($tagName)
+### $rocket Welcome to the Moneydance MCP Bridge ($tagName)
 
 This release enables AI agents to securely interact with your Moneydance financial data.
 
-#### ðŸ“– Getting Started
+#### $book Getting Started
 - **[User Guide](https://github.com/Spotlight250/md-mcp/blob/main/docs/user-guide.md)**: Installation and configuration instructions.
 - **[Privacy & Security](https://github.com/Spotlight250/md-mcp/blob/main/docs/user-guide.md#-privacy--security)**: Learn how your data is handled.
 
-#### âœ¨ What's Changed
+#### $sparkles What's Changed
 $finalSummary
 
 ---
 See the full **[Changelog](https://github.com/Spotlight250/md-mcp/blob/main/CHANGELOG.md)** for details on all versions.
 
-#### ðŸ“¦ Included Assets
+#### $package Included Assets
 - **mcpserver.mxt**: The Moneydance extension.
 - **subscription-finder.zip**: AI Skill package for auditing recurring payments.
 "@
