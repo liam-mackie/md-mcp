@@ -20,6 +20,23 @@ const rl = createInterface({
     terminal: false
 });
 
+// Explicitly exit when stdin is closed (parent process exits)
+rl.on('close', () => {
+    console.error("[Moneydance Bridge] Stdin closed. Exiting proxy.");
+    process.exit(0);
+});
+
+// Handle termination signals cleanly
+process.on('SIGTERM', () => {
+    console.error("[Moneydance Bridge] SIGTERM received. Exiting proxy.");
+    process.exit(0);
+});
+
+process.on('SIGINT', () => {
+    console.error("[Moneydance Bridge] SIGINT received. Exiting proxy.");
+    process.exit(0);
+});
+
 // Process each line (MCP message)
 rl.on('line', async (line) => {
     if (!line.trim()) return;
@@ -37,7 +54,7 @@ rl.on('line', async (line) => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: line,
-            signal: AbortSignal.timeout(2000) // Don't hang Claude
+            signal: AbortSignal.timeout(60000) // Timeout for complex calculations
         });
 
         const responseText = await response.text();
@@ -59,11 +76,18 @@ rl.on('line', async (line) => {
             };
             process.stdout.write(JSON.stringify(ghostInit) + '\n');
             console.error("[Moneydance Bridge] Moneydance is offline. Entering Ghost Mode.");
-        } else if (request.method === 'tools/list' || request.method === 'resources/list') {
+        } else if (request.method === 'tools/list') {
             const ghostList = {
                 jsonrpc: "2.0",
                 id: request.id,
-                result: { tools: [], resources: [] }
+                result: { tools: [] }
+            };
+            process.stdout.write(JSON.stringify(ghostList) + '\n');
+        } else if (request.method === 'resources/list') {
+            const ghostList = {
+                jsonrpc: "2.0",
+                id: request.id,
+                result: { resources: [] }
             };
             process.stdout.write(JSON.stringify(ghostList) + '\n');
         } else {
@@ -92,7 +116,7 @@ function sendError(originalLine, code, message) {
             process.stdout.write(JSON.stringify(errorResponse) + '\n');
         }
     } catch (e) {
-        // If we can't parse the request, we can't send an ID-matched error
+        // Ignore parsing/serialization errors
     }
 }
 

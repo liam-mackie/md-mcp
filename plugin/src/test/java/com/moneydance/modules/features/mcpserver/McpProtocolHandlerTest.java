@@ -48,4 +48,30 @@ public class McpProtocolHandlerTest {
         assertNotNull(response);
         assertEquals(0, response.length());
     }
+
+    @Test
+    void testHandleMalformedJson() {
+        McpProtocolHandler handler = new McpProtocolHandler(null, new ToolRegistry(), new com.moneydance.modules.features.mcpserver.resources.ResourceRegistry());
+        String request = "{invalid";
+        String response = handler.handleRequest(request);
+        assertNotNull(response);
+        String error = JsonParser.getValue(response, "error");
+        assertNotNull(error);
+        assertEquals("-32603", JsonParser.getValue(error, "code"));
+        String id = JsonParser.getValue(response, "id");
+        assertEquals("\"-1\"", id);
+    }
+
+    @Test
+    void testHandleInternalErrorWithValidId() {
+        McpProtocolHandler handler = new McpProtocolHandler(null, null, new com.moneydance.modules.features.mcpserver.resources.ResourceRegistry());
+        String request = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":\"valid-id-123\",\"params\":{\"name\":\"get_accounts\"}}";
+        String response = handler.handleRequest(request);
+        assertNotNull(response);
+        String id = JsonParser.getValue(response, "id");
+        assertEquals("\"valid-id-123\"", id);
+        String error = JsonParser.getValue(response, "error");
+        assertNotNull(error);
+        assertEquals("-32603", JsonParser.getValue(error, "code"));
+    }
 }

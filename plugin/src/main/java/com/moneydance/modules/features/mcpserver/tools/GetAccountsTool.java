@@ -20,7 +20,7 @@ public class GetAccountsTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Lists all accounts (bank, credit card, investment, loan, asset) with their balances, status, and metadata (ticker, account number, notes). Supports historical dates and balance types.";
+        return "Lists all accounts (bank, credit card, investment, loan, asset) with their balances, status, and metadata (ticker, account number, notes). Supports historical dates and balance types. Use this tool to discover account IDs, types (e.g., to identify investment or credit card accounts), and details before performing scoped calculations or operations on a subset of accounts.";
     }
 
     @Override
@@ -186,8 +186,9 @@ public class GetAccountsTool implements McpTool {
 
 
     private boolean isBalanceAccount(Account acct) {
-        return com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct) ||
-               com.moneydance.modules.features.mcpserver.utils.AccountHelper.isLiability(acct);
+        return acct.getAccountType() != Account.AccountType.SECURITY &&
+               (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct) ||
+                com.moneydance.modules.features.mcpserver.utils.AccountHelper.isLiability(acct));
     }
 
 }

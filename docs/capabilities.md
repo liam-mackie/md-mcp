@@ -9,7 +9,7 @@ Tools are active functions that the AI Agent can invoke to query specific data p
 ### Core Finance
 | Tool | Description | Key Fields / Metadata |
 | :--- | :--- | :--- |
-| `get_net_worth` | Returns total assets, liabilities, and net worth. | `as_of_date`, `account_ids` |
+| `get_net_worth` | Calculates aggregate net worth using Moneydance's internal calculation engine. Returns the single overall net worth total in the base currency. | `as_of_date`, `balance_type`, `ignore_net_worth_flags`, `exclude_children_of_excluded_parents` |
 | `get_accounts` | Lists all accounts with balances and **institutional metadata**: ticker symbols, bank account numbers, interest rates (for loans/assets), and notes. | `as_of_date`, `cleared_only`, `include_inactive`, `include_hidden` |
 | `get_categories` | Lists all income and expense categories. | None |
 | `get_transactions` | Search the ledger for specific activity with **audit-grade data**: multi-split breakdowns, user-defined tags, and clearing status (Uncleared, Reconciling, Cleared). | `start_date`, `end_date`, `payee_match`, `category_id`, `account_id` |

@@ -14,6 +14,9 @@ public class GetAccountsToolSchemaTest {
         assertTrue(tool.getDescription().contains("account number"), "Description should mention account number");
         assertTrue(tool.getDescription().contains("notes"), "Description should mention notes");
         
+        // Refined conditional discovery description assertion
+        assertTrue(tool.getDescription().contains("Use this tool to discover account IDs, types"));
+        
         assertTrue(schema.contains("ticker"), "Schema description should mention ticker");
         assertTrue(schema.contains("account_number"), "Schema description should mention account_number");
     }
