@@ -4,20 +4,18 @@ import com.moneydance.apps.md.controller.FeatureModuleContext;
 import com.moneydance.modules.features.mcpserver.McpLogger;
 import com.infinitekind.moneydance.model.Account;
 import com.infinitekind.moneydance.model.AccountBook;
-import com.infinitekind.moneydance.model.AccountUtil;
 import com.moneydance.modules.features.mcpserver.json.JsonArrayBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonObjectBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonParser;
 import com.moneydance.modules.features.mcpserver.utils.DateUtil;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import java.util.Map;
 
 /**
  * Implementation of the 'get_net_worth' tool.
+ * Computes aggregate net worth strictly using Moneydance's internal NetWorthCalculator.
+ * Note: Individual assets/liabilities breakdowns and specific account filtering are not
+ * supported due to limitations in the desktop Moneydance SDK class.
  */
 public class GetNetWorthTool implements McpTool {
 
@@ -28,7 +26,10 @@ public class GetNetWorthTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Calculates aggregate net worth, assets, and liabilities. WARNING: If the query is restricted to a specific type (e.g., 'investment accounts' or 'liquid net worth'), you MUST call 'get_accounts' first to discover target IDs/types, filter them, and supply them in 'account_ids'. Never query 'get_net_worth' without 'account_ids' if the scope is restricted.";
+        return "Calculates aggregate net worth using Moneydance's internal calculation engine. " +
+               "Returns the single overall net worth total as of a given date (and optional filters for flags or balance types) " +
+               "in the book's base currency. Note: Individual assets/liabilities breakdowns and specific account filtering " +
+               "are not supported due to Moneydance core engine limitations.";
     }
 
     @Override
@@ -36,8 +37,10 @@ public class GetNetWorthTool implements McpTool {
         return "{" +
                 "\"type\":\"object\"," +
                 "\"properties\":{" +
-                "\"as_of_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD)\"}," +
-                "\"account_ids\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional list of account UUIDs. If you only want the net worth of a specific subset (e.g. investment accounts), you must first discover target UUIDs using 'get_accounts' and supply them here.\"}" +
+                "\"as_of_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD) to calculate net worth as of. Defaults to current date.\"}," +
+                "\"balance_type\":{\"type\":\"string\",\"enum\":[\"current\",\"normal\"],\"description\":\"Whether to use 'current' balance (default) or 'normal' (to include future-dated transactions).\"}," +
+                "\"ignore_net_worth_flags\":{\"type\":\"boolean\",\"description\":\"If true, includes all asset/liability accounts, ignoring the 'Include in Net Worth' flag. Defaults to false.\"}," +
+                "\"exclude_children_of_excluded_parents\":{\"type\":\"boolean\",\"description\":\"If true, recursively excludes sub-accounts of excluded parents. Defaults to true.\"}" +
                 "}" +
                 "}";
     }
@@ -48,99 +51,75 @@ public class GetNetWorthTool implements McpTool {
         AccountBook book = ctx.getCurrentAccountBook();
         if (book == null) return errorResponse("No data file open");
 
-        String isoDate = JsonParser.getString(paramsJson, "as_of_date");
-        int mdDate = isoDate != null ? DateUtil.decodeIsoDate(isoDate) : 0;
-        
-        boolean isFiltered = false;
-        Set<String> targetIds = new HashSet<>();
+        String isoDate = null;
+        String balanceTypeStr = "current";
+        boolean ignoreNetWorthFlags = false;
+        boolean excludeChildren = true;
+
         Object parsedParams = JsonParser.parse(paramsJson);
         if (parsedParams instanceof Map) {
             Map<?, ?> paramsMap = (Map<?, ?>) parsedParams;
-            Object idsVal = paramsMap.get("account_ids");
-            if (idsVal == null) {
-                idsVal = paramsMap.get("account_id");
+            
+            Object dateVal = paramsMap.get("as_of_date");
+            if (dateVal != null) {
+                isoDate = String.valueOf(dateVal);
             }
-            if (idsVal != null) {
-                isFiltered = true;
-                if (idsVal instanceof List) {
-                    for (Object item : (List<?>) idsVal) {
-                        String cleaned = cleanUuid(String.valueOf(item));
-                        if (cleaned != null && !cleaned.isEmpty()) {
-                            targetIds.add(cleaned);
-                        }
-                    }
-                } else {
-                    String cleaned = cleanUuid(String.valueOf(idsVal));
-                    if (cleaned != null && !cleaned.isEmpty()) {
-                        targetIds.add(cleaned);
-                    }
-                }
+            
+            Object typeVal = paramsMap.get("balance_type");
+            if (typeVal != null) {
+                balanceTypeStr = String.valueOf(typeVal);
             }
-        }
-
-        Set<String> expandedTargetIds = null;
-        if (isFiltered) {
-            expandedTargetIds = new HashSet<>();
-            for (String id : targetIds) {
-                Account targetAcct = findAccountByUUID(book.getRootAccount(), id);
-                if (targetAcct != null) {
-                    expandedTargetIds.addAll(com.moneydance.modules.features.mcpserver.utils.AccountHelper.getAccountAndDescendants(targetAcct));
-                } else {
-                    McpLogger.log("Warning: Account ID not found in book: " + id);
-                }
+            
+            Object ignoreFlagsVal = paramsMap.get("ignore_net_worth_flags");
+            if (ignoreFlagsVal instanceof Boolean) {
+                ignoreNetWorthFlags = (Boolean) ignoreFlagsVal;
+            } else if (ignoreFlagsVal != null) {
+                ignoreNetWorthFlags = Boolean.parseBoolean(String.valueOf(ignoreFlagsVal));
+            }
+            
+            Object excludeChildrenVal = paramsMap.get("exclude_children_of_excluded_parents");
+            if (excludeChildrenVal instanceof Boolean) {
+                excludeChildren = (Boolean) excludeChildrenVal;
+            } else if (excludeChildrenVal != null) {
+                excludeChildren = Boolean.parseBoolean(String.valueOf(excludeChildrenVal));
             }
         }
 
+        int mdDate = isoDate != null ? DateUtil.decodeIsoDate(isoDate) : 0;
         com.infinitekind.moneydance.model.CurrencyType base = book.getCurrencies().getBaseType();
-        long totalAssets = 0;
-        long totalLiabilities = 0;
 
         com.infinitekind.moneydance.model.NetWorthCalculator calc = 
             new com.infinitekind.moneydance.model.NetWorthCalculator(book, base);
         
+        // Apply parameters
         if (mdDate > 0) {
             calc.setAsOfDate(mdDate);
         }
 
-        if (isFiltered) {
-            final Set<String> targetUuids = expandedTargetIds;
-            calc.setAdditionalAccountFilter(new com.infinitekind.moneydance.model.AcctFilter() {
-                @Override
-                public boolean matches(Account account) {
-                    return targetUuids.contains(account.getUUID());
-                }
-
-                @Override
-                public String format(Account account) {
-                    return account.getAccountName();
-                }
-            });
+        if ("normal".equalsIgnoreCase(balanceTypeStr)) {
+            calc.setBalanceType(Account.BalanceType.NORMAL);
+        } else {
+            calc.setBalanceType(Account.BalanceType.CURRENT);
         }
 
-        calc.calculateTotal();
-        com.infinitekind.moneydance.model.NetWorthCalculator.AccountBalancesByAsOfDates balances = 
-            calc.getNetWorthBalances();
+        calc.setIgnoreAccountSpecificNetWorthFlags(ignoreNetWorthFlags);
+        calc.setExcludeChildrenOfExcludedParents(excludeChildren);
 
-        if (balances != null) {
-            for (Account acct : balances.getAccounts()) {
-                com.infinitekind.moneydance.model.TotalAmount bal = balances.getBalance(acct);
-                if (bal != null) {
-                    long valueInBase = bal.convertToCurrency(base).getAmount();
-                    if (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct)) {
-                        totalAssets += valueInBase;
-                    } else if (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isLiability(acct)) {
-                        totalLiabilities += valueInBase;
-                    }
-                }
-            }
-        }
+        // Perform calculation
+        com.infinitekind.moneydance.model.TotalAmount result = calc.calculateTotal();
+        long totalVal = result != null ? result.convertToCurrency(base).getAmount() : 0L;
+
+        double netWorthDec = CurrencyFormatter.toDecimal(totalVal, base);
+        int decPlaces = base.getDecimalPlaces();
+        String netWorthStr = String.format(java.util.Locale.US, "%." + decPlaces + "f", netWorthDec);
 
         String resultJson = new JsonObjectBuilder()
             .put("date", mdDate > 0 ? DateUtil.encodeIsoDate(mdDate) : "current")
-            .put("total_assets", CurrencyFormatter.toDecimal(totalAssets, base))
-            .put("total_liabilities", CurrencyFormatter.toDecimal(totalLiabilities, base))
-            .put("net_worth", CurrencyFormatter.toDecimal(totalAssets + totalLiabilities, base))
+            .put("net_worth", netWorthStr)
             .put("currency", base.getIDString())
+            .put("balance_type", "normal".equalsIgnoreCase(balanceTypeStr) ? "normal" : "current")
+            .put("ignore_net_worth_flags", ignoreNetWorthFlags)
+            .put("exclude_children_of_excluded_parents", excludeChildren)
             .build();
 
         return new JsonObjectBuilder()
@@ -150,33 +129,6 @@ public class GetNetWorthTool implements McpTool {
                     .put("text", resultJson)))
             .put("isError", false)
             .build();
-    }
-
-
-    private String cleanUuid(String uuid) {
-        if (uuid == null) return null;
-        uuid = uuid.trim();
-        if (uuid.startsWith("\"") && uuid.endsWith("\"") && uuid.length() > 1) {
-            uuid = uuid.substring(1, uuid.length() - 1);
-        }
-        if (uuid.startsWith("'") && uuid.endsWith("'") && uuid.length() > 1) {
-            uuid = uuid.substring(1, uuid.length() - 1);
-        }
-        return uuid.trim();
-    }
-
-    private Account findAccountByUUID(Account root, String uuid) {
-        if (root == null || uuid == null) return null;
-        if (uuid.equals(root.getUUID())) return root;
-        com.infinitekind.moneydance.model.AccountIterator it = 
-            new com.infinitekind.moneydance.model.AccountIterator(root);
-        while (it.hasNext()) {
-            Account acct = it.next();
-            if (uuid.equals(acct.getUUID())) {
-                return acct;
-            }
-        }
-        return null;
     }
 
 }
