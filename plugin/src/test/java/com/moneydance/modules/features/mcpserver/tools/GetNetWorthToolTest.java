@@ -394,4 +394,82 @@ public class GetNetWorthToolTest {
         assertFalse(response.contains("3000.0"), 
             "Should not fallback to total of all accounts. Response: " + response);
     }
+
+    @Test
+    void testExecuteExcludesChildrenOfExcludedParents() {
+        AccountBook book = AccountBook.nullAccountBook();
+        assertNotNull(book);
+        
+        CurrencyType usdRef = null;
+        try {
+            java.lang.reflect.Field currenciesField = null;
+            for (java.lang.reflect.Field f : AccountBook.class.getDeclaredFields()) {
+                if (f.getType().equals(CurrencyTable.class)) {
+                    currenciesField = f;
+                    break;
+                }
+            }
+            if (currenciesField != null) {
+                currenciesField.setAccessible(true);
+                CurrencyTable table = new CurrencyTable(book);
+                currenciesField.set(book, table);
+                
+                CurrencyType usd = new CurrencyType(table);
+                usd.setName("USD");
+                usd.setIdString("USD");
+                usd.setRawRate(1.0, false);
+                usd.setUserRate(1.0);
+                usd.setDecimalPlaces(2);
+                table.setBaseType(usd);
+                usdRef = usd;
+            }
+        } catch (Exception e) {
+            fail("Failed to setup currencies: " + e.getMessage());
+        }
+
+        Account root = new Account(book);
+        root.setAccountType(Account.AccountType.ROOT);
+        root.setCurrencyType(usdRef);
+        book.setRootAccount(root);
+
+        Account parent = new Account(book);
+        parent.setAccountType(Account.AccountType.BANK);
+        parent.setAccountName("Excluded Parent");
+        parent.setCurrencyType(usdRef);
+        parent.setIncludeInNetWorth(false); // Excluded!
+        setBalance(parent, 0);
+        injectAccount(book, root, parent);
+
+        Account child = new Account(book);
+        child.setAccountType(Account.AccountType.BANK);
+        child.setAccountName("Included Child");
+        child.setCurrencyType(usdRef);
+        child.setIncludeInNetWorth(true); // Included!
+        setBalance(child, 150000); // $1500.00
+        injectAccount(book, parent, child);
+
+        FeatureModuleContext mockContext = (FeatureModuleContext) java.lang.reflect.Proxy.newProxyInstance(
+            FeatureModuleContext.class.getClassLoader(),
+            new Class<?>[] { FeatureModuleContext.class },
+            new java.lang.reflect.InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
+                    if (method.getName().equals("getCurrentAccountBook")) return book;
+                    if (method.getName().equals("getRootAccount")) return root;
+                    return null;
+                }
+            }
+        );
+
+        GetNetWorthTool tool = new GetNetWorthTool();
+        String response = tool.execute("{}", mockContext);
+        
+        assertNotNull(response);
+        // Under NetWorthCalculator, the child of an excluded parent should be excluded by default.
+        // Therefore, Net Worth should be 0.0, not 1500.0.
+        assertTrue(response.contains("0.0"), 
+            "Should exclude child of excluded parent. Response: " + response);
+        assertFalse(response.contains("1500.0"), 
+            "Should not include child balance when parent is excluded. Response: " + response);
+    }
 }

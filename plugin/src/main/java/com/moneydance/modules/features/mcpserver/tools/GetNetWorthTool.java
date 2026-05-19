@@ -95,42 +95,37 @@ public class GetNetWorthTool implements McpTool {
         long totalAssets = 0;
         long totalLiabilities = 0;
 
-        // Traverse using AccountIterator
-        int conversionDate = mdDate > 0 ? mdDate : DateUtil.getToday();
-        com.infinitekind.moneydance.model.AccountIterator it = 
-            new com.infinitekind.moneydance.model.AccountIterator(book.getRootAccount());
+        com.infinitekind.moneydance.model.NetWorthCalculator calc = 
+            new com.infinitekind.moneydance.model.NetWorthCalculator(book, base);
         
-        while (it.hasNext()) {
-            Account acct = it.next();
-            McpLogger.log("Calculating balance for: " + acct.getFullAccountName());
-            
-            // Skip if we have a target list and this account isn't in it
-            if (isFiltered && !expandedTargetIds.contains(acct.getUUID())) {
-                continue;
-            }
+        if (mdDate > 0) {
+            calc.setAsOfDate(mdDate);
+        }
 
-            // Filter using standard SDK-aligned logic
-            if (com.moneydance.modules.features.mcpserver.utils.AccountHelper.shouldIncludeInNetWorth(acct)) {
-                long balance = (mdDate > 0) ? 
-                    com.infinitekind.moneydance.model.AccountUtil.getBalanceAsOfDate(book, acct, mdDate) : 
-                    acct.getBalance();
-                
-                // Sanitize sentinel error values from SDK
-                if (balance == Long.MIN_VALUE) {
-                    McpLogger.log("Warning: Skipping " + acct.getFullAccountName() + " because balance is unavailable for " + (mdDate > 0 ? mdDate : "current date"));
-                    balance = 0;
+        if (isFiltered) {
+            final Set<String> targetUuids = expandedTargetIds;
+            calc.setAdditionalAccountFilter(new com.infinitekind.moneydance.model.AcctFilter() {
+                @Override
+                public boolean matches(Account account) {
+                    return targetUuids.contains(account.getUUID());
                 }
-                
-                com.infinitekind.moneydance.model.CurrencyType acctCurrency = acct.getCurrencyType();
-                if (acctCurrency != null) {
-                    long valueInBase;
-                    if (acctCurrency.getIDString().equals(base.getIDString())) {
-                        valueInBase = balance;
-                    } else {
-                        valueInBase = com.infinitekind.moneydance.model.CurrencyUtil.convertValue(
-                            balance, acctCurrency, base, conversionDate);
-                    }
-                    
+
+                @Override
+                public String format(Account account) {
+                    return account.getAccountName();
+                }
+            });
+        }
+
+        calc.calculateTotal();
+        com.infinitekind.moneydance.model.NetWorthCalculator.AccountBalancesByAsOfDates balances = 
+            calc.getNetWorthBalances();
+
+        if (balances != null) {
+            for (Account acct : balances.getAccounts()) {
+                com.infinitekind.moneydance.model.TotalAmount bal = balances.getBalance(acct);
+                if (bal != null) {
+                    long valueInBase = bal.convertToCurrency(base).getAmount();
                     if (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isAsset(acct)) {
                         totalAssets += valueInBase;
                     } else if (com.moneydance.modules.features.mcpserver.utils.AccountHelper.isLiability(acct)) {
