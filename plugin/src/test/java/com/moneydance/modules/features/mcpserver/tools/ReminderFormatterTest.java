@@ -149,4 +149,59 @@ public class ReminderFormatterTest {
         assertEquals("23rd", ReminderFormatter.ordinal(23));
         assertEquals("31st", ReminderFormatter.ordinal(31));
     }
+
+    @Test
+    void testAnUnsetWeeklySlotDoesNotMakeAMonthlyRuleLookWeekly() {
+        // weeklydays=[0] is how Moneydance stores "no weekly rule".
+        Map<String, Object> f = frequency(0, 0, new int[]{0}, 0, new int[]{13}, false, 20250513);
+        assertEquals("monthly", f.get("type"));
+        assertEquals("Monthly on the 13th", f.get("description"));
+        assertEquals(List.of(13L), f.get("days_of_month"));
+    }
+
+    @Test
+    void testAnUnsetWeeklySlotWithALastDayRule() {
+        Map<String, Object> f = frequency(0, 0, new int[]{0}, 0, new int[]{32}, false, 20250531);
+        assertEquals("monthly", f.get("type"));
+        assertEquals(Boolean.TRUE, f.get("last_day_of_month"));
+    }
+
+    @Test
+    void testQuarterlyAndHalfYearlyIntervalsAreReported() {
+        Map<String, Object> quarterly = frequency(0, 0, new int[]{0}, 2, new int[]{13}, false, 20250213);
+        assertEquals(3L, quarterly.get("month_interval"));
+        assertEquals("Every 3 months on the 13th", quarterly.get("description"));
+
+        Map<String, Object> halfYearly = frequency(0, 0, new int[]{0}, 4, new int[]{20}, false, 20250220);
+        assertEquals(6L, halfYearly.get("month_interval"));
+        assertEquals("Every 6 months on the 20th", halfYearly.get("description"));
+    }
+
+    @Test
+    void testUnsetSlotsInBothModesMeanNoRecurrence() {
+        Map<String, Object> f = frequency(0, 0, new int[]{0}, 0, new int[]{0}, false, 20250421);
+        assertEquals("once", f.get("type"));
+    }
+
+    @Test
+    void testARealWeekdayAlongsideAnUnsetSlotIsStillHonoured() {
+        Map<String, Object> f = frequency(0, 0, new int[]{0, 2}, 0, new int[0], false, 20250421);
+        assertEquals("weekly", f.get("type"));
+        assertEquals(List.of("Monday"), f.get("days_of_week"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testRawKeepsTheStoredValuesIncludingUnsetSlots() {
+        Map<String, Object> f = frequency(0, 0, new int[]{0}, 0, new int[]{13}, false, 20250513);
+        Map<String, Object> raw = (Map<String, Object>) f.get("raw");
+        assertEquals(List.of(0L), raw.get("weekly_days"), "raw must show what is actually stored");
+        assertEquals(List.of(13L), raw.get("monthly_days"));
+    }
+
+    @Test
+    void testTwoLiveRulesAreFlaggedRatherThanSilentlyResolved() {
+        Map<String, Object> f = frequency(0, 0, new int[]{2}, 0, new int[]{13}, false, 20250513);
+        assertEquals(Boolean.TRUE, f.get("ambiguous"));
+    }
 }

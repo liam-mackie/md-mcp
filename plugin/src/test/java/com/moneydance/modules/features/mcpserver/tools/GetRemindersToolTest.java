@@ -5,6 +5,7 @@ import com.infinitekind.moneydance.model.Reminder;
 import com.moneydance.modules.features.mcpserver.json.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -137,5 +138,82 @@ public class GetRemindersToolTest {
 
         Map<String, Object> json = asMap(new GetRemindersTool().reminderToJson(reminder, 20250420).build());
         assertNull(json.get("next_due_date"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testAMonthlyReminderIsNotReportedAsWeekly() {
+        AccountBook book = AccountBook.fakeAccountBook();
+        Reminder reminder = new Reminder(book);
+        reminder.setDescription("Pool Chemicals");
+        reminder.setInitialDateInt(20250513);
+        // Reminders written by Moneydance carry weeklydays=[0] alongside the monthly
+        // rule. Zero is not a weekday — Calendar.DAY_OF_WEEK runs 1 to 7 — so it is
+        // an unset slot, and reading it as Sunday turned monthly bills into weekly ones.
+        reminder.setRepeatWeekly(0, new int[]{0});
+        reminder.setRepeatMonthly(0, new int[]{13});
+
+        Map<String, Object> frequency =
+            (Map<String, Object>) asMap(new GetRemindersTool().reminderToJson(reminder, 20250801).build())
+                .get("frequency");
+
+        assertEquals("monthly", frequency.get("type"));
+        assertEquals("Monthly on the 13th", frequency.get("description"));
+        assertEquals(List.of(13L), frequency.get("days_of_month"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testAQuarterlyReminderReportsItsInterval() {
+        AccountBook book = AccountBook.fakeAccountBook();
+        Reminder reminder = new Reminder(book);
+        reminder.setDescription("Water Bill");
+        reminder.setInitialDateInt(20250213);
+        reminder.setRepeatWeekly(0, new int[]{0});
+        reminder.setRepeatMonthly(2, new int[]{13});   // MONTHLY_EVERY_THIRD
+
+        Map<String, Object> frequency =
+            (Map<String, Object>) asMap(new GetRemindersTool().reminderToJson(reminder, 20250801).build())
+                .get("frequency");
+
+        assertEquals("monthly", frequency.get("type"));
+        assertEquals(3L, frequency.get("month_interval"));
+        assertEquals("Every 3 months on the 13th", frequency.get("description"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testALastDayOfMonthReminderIsReportedAsSuch() {
+        AccountBook book = AccountBook.fakeAccountBook();
+        Reminder reminder = new Reminder(book);
+        reminder.setDescription("Pay - Octopus");
+        reminder.setInitialDateInt(20250531);
+        reminder.setRepeatWeekly(0, new int[]{0});
+        reminder.setRepeatMonthly(0, new int[]{ReminderFormatter.LAST_DAY_OF_MONTH});
+
+        Map<String, Object> frequency =
+            (Map<String, Object>) asMap(new GetRemindersTool().reminderToJson(reminder, 20250801).build())
+                .get("frequency");
+
+        assertEquals("monthly", frequency.get("type"));
+        assertEquals(Boolean.TRUE, frequency.get("last_day_of_month"));
+        assertEquals("Monthly on the last day of the month", frequency.get("description"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testAGenuinelyWeeklyReminderIsStillWeekly() {
+        AccountBook book = AccountBook.fakeAccountBook();
+        Reminder reminder = new Reminder(book);
+        reminder.setDescription("Cait Pay");
+        reminder.setInitialDateInt(20250501);
+        reminder.setRepeatWeekly(0, new int[]{5});   // Calendar.THURSDAY
+
+        Map<String, Object> frequency =
+            (Map<String, Object>) asMap(new GetRemindersTool().reminderToJson(reminder, 20250801).build())
+                .get("frequency");
+
+        assertEquals("weekly", frequency.get("type"));
+        assertEquals("Every week on Thursday", frequency.get("description"));
     }
 }

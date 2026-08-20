@@ -16,6 +16,20 @@ public class ReminderFormatter {
     /** Reminder.LAST_DAY_OF_MONTH */
     public static final int LAST_DAY_OF_MONTH = 32;
 
+    /**
+     * Moneydance keeps every repeat mode's fields side by side and leaves the
+     * unused ones at zero rather than empty, so a monthly reminder is stored with
+     * weeklydays=[0]. Zero is not a weekday: occursOnDate compares these against
+     * Calendar.DAY_OF_WEEK, which runs 1 (Sunday) to 7 (Saturday). Anything
+     * outside that range is an unset slot and must not be read as a rule, or a
+     * monthly bill looks weekly.
+     */
+    private static final int MIN_WEEKDAY = 1;
+    private static final int MAX_WEEKDAY = 7;
+
+    /** Days of the month run 1 to 31, plus LAST_DAY_OF_MONTH. Zero is again an unset slot. */
+    private static final int MIN_MONTH_DAY = 1;
+
     /** Reminder.WEEKLY_EVERY .. WEEKLY_EVERY_LAST */
     private static final String[] WEEK_MODIFIERS = {"EVERY", "FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "LAST"};
     private static final String[] WEEK_MODIFIER_WORDS = {"every", "first", "second", "third", "fourth", "fifth", "last"};
@@ -35,11 +49,11 @@ public class ReminderFormatter {
      * holding the unmodified stored values, so a caller never has to trust the
      * derived label.
      */
-    public static JsonObjectBuilder frequencyToJson(int repeatDaily, int weeklyModifier, int[] weeklyDays,
-                                                    int monthlyModifier, int[] monthlyDays,
+    public static JsonObjectBuilder frequencyToJson(int repeatDaily, int weeklyModifier, int[] storedWeeklyDays,
+                                                    int monthlyModifier, int[] storedMonthlyDays,
                                                     boolean yearly, int initialDateInt) {
-        weeklyDays = orEmpty(weeklyDays);
-        monthlyDays = orEmpty(monthlyDays);
+        int[] weeklyDays = validWeeklyDays(storedWeeklyDays);
+        int[] monthlyDays = validMonthlyDays(storedMonthlyDays);
 
         String type = frequencyType(repeatDaily, weeklyDays, monthlyDays, yearly);
         JsonObjectBuilder obj = new JsonObjectBuilder()
@@ -77,10 +91,19 @@ public class ReminderFormatter {
                 break;
         }
 
+        // A reminder should only ever have one mode set. If two survive filtering,
+        // say so rather than letting the precedence rule quietly pick a winner.
+        if (weeklyDays.length > 0 && monthlyDays.length > 0) {
+            obj.put("ambiguous", true)
+               .put("ambiguous_note", "This reminder has both a weekly and a monthly rule stored. "
+                   + "Moneydance's own scheduling decides which applies; check next_due_date and raw.");
+        }
+
+        // raw is the unfiltered stored value, so the sentinels stay visible.
         JsonArrayBuilder rawWeekly = new JsonArrayBuilder();
-        for (int day : weeklyDays) rawWeekly.add(day);
+        for (int day : orEmpty(storedWeeklyDays)) rawWeekly.add(day);
         JsonArrayBuilder rawMonthly = new JsonArrayBuilder();
-        for (int day : monthlyDays) rawMonthly.add(day);
+        for (int day : orEmpty(storedMonthlyDays)) rawMonthly.add(day);
 
         obj.putObject("raw", new JsonObjectBuilder()
             .put("repeat_daily", repeatDaily)
@@ -100,16 +123,36 @@ public class ReminderFormatter {
     public static String frequencyType(int repeatDaily, int[] weeklyDays, int[] monthlyDays, boolean yearly) {
         if (yearly) return "yearly";
         if (repeatDaily > 0) return "daily";
-        if (orEmpty(weeklyDays).length > 0) return "weekly";
-        if (orEmpty(monthlyDays).length > 0) return "monthly";
+        if (validWeeklyDays(weeklyDays).length > 0) return "weekly";
+        if (validMonthlyDays(monthlyDays).length > 0) return "monthly";
         return "once";
+    }
+
+    /** The stored weekly days that name a real weekday, with unset slots dropped. */
+    public static int[] validWeeklyDays(int[] storedDays) {
+        return inRange(storedDays, MIN_WEEKDAY, MAX_WEEKDAY);
+    }
+
+    /** The stored monthly days that name a real day, with unset slots dropped. */
+    public static int[] validMonthlyDays(int[] storedDays) {
+        return inRange(storedDays, MIN_MONTH_DAY, LAST_DAY_OF_MONTH);
+    }
+
+    private static int[] inRange(int[] values, int min, int max) {
+        int[] source = orEmpty(values);
+        int[] kept = new int[source.length];
+        int count = 0;
+        for (int value : source) {
+            if (value >= min && value <= max) kept[count++] = value;
+        }
+        return java.util.Arrays.copyOf(kept, count);
     }
 
     public static String describeFrequency(int repeatDaily, int weeklyModifier, int[] weeklyDays,
                                            int monthlyModifier, int[] monthlyDays,
                                            boolean yearly, int initialDateInt) {
-        weeklyDays = orEmpty(weeklyDays);
-        monthlyDays = orEmpty(monthlyDays);
+        weeklyDays = validWeeklyDays(weeklyDays);
+        monthlyDays = validMonthlyDays(monthlyDays);
 
         switch (frequencyType(repeatDaily, weeklyDays, monthlyDays, yearly)) {
             case "yearly":

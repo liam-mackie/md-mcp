@@ -8,6 +8,7 @@ import com.infinitekind.moneydance.model.Reminder;
 import com.moneydance.modules.features.mcpserver.json.JsonArrayBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonObjectBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonParser;
+import com.moneydance.modules.features.mcpserver.tools.ReminderFormatter;
 import com.moneydance.modules.features.mcpserver.utils.DateUtil;
 
 import java.util.ArrayList;
@@ -205,18 +206,18 @@ public class UpdateReminderTool extends WriteTool {
         } else if (reminder.getRepeatDaily() > 0) {
             rule.put("type", "daily");
             rule.put("interval_days", reminder.getRepeatDaily());
-        } else if (reminder.getRepeatWeeklyDays() != null && reminder.getRepeatWeeklyDays().length > 0) {
+        } else if (ReminderFormatter.validWeeklyDays(reminder.getRepeatWeeklyDays()).length > 0) {
             rule.put("type", "weekly");
             List<Object> days = new ArrayList<>();
-            for (int day : reminder.getRepeatWeeklyDays()) days.add(day);
+            for (int day : ReminderFormatter.validWeeklyDays(reminder.getRepeatWeeklyDays())) days.add(day);
             rule.put("days_of_week", daysAsNames(days));
             rule.put("week_of_month", weekModifierName(reminder.getRepeatWeeklyModifier()));
-        } else if (reminder.getRepeatMonthly() != null && reminder.getRepeatMonthly().length > 0) {
+        } else if (ReminderFormatter.validMonthlyDays(reminder.getRepeatMonthly()).length > 0) {
             rule.put("type", "monthly");
             List<Object> days = new ArrayList<>();
             boolean lastDay = false;
-            for (int day : reminder.getRepeatMonthly()) {
-                if (day == com.moneydance.modules.features.mcpserver.tools.ReminderFormatter.LAST_DAY_OF_MONTH) {
+            for (int day : ReminderFormatter.validMonthlyDays(reminder.getRepeatMonthly())) {
+                if (day == ReminderFormatter.LAST_DAY_OF_MONTH) {
                     lastDay = true;
                 } else {
                     days.add(day);
