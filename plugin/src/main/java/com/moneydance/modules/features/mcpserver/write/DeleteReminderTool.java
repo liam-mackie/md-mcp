@@ -67,8 +67,9 @@ public class DeleteReminderTool extends WriteTool {
 
         String summary = "Delete reminder \"" + reminder.getDescription() + "\"";
 
-        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), true, () -> {
+        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), true, progress -> {
             book.getReminders().removeReminder(reminder);
+            progress.mark();
             UndoScope.recordDeletions(book, List.of(reminder));
             return new JsonObjectBuilder().put("id", id).put("deleted", true);
         });

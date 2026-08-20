@@ -36,9 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Reminder writes**: `create_reminder`, `update_reminder`, `delete_reminder`, `commit_reminder` and
   `skip_reminder_occurrence`.
 - **Backups**: `create_backup`, alongside the automatic one.
-- **Reminder provenance**: a reminder created or updated through this server stamps its id on its transaction
-  template. Moneydance commits a reminder by copying that template, so transactions it posts from now on carry
-  `created_by_reminder_id`.
+- **Reminder provenance**: `get_transactions` reports `created_by_reminder_id` and `reminder_occurrence_date`
+  for transactions Moneydance auto-committed from a reminder, recovered from the deterministic id it gives them
+  (`<reminderUUID>.<YYYYMMDD>`), and `source` gained a `reminder` value. `commit_reminder` writes the same id,
+  so committing an occurrence that is already in the register is refused rather than duplicated. Reminders
+  created or updated here also stamp their id on the transaction template as a second, explicit marker.
 
 ### Changed
 
@@ -56,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A write that succeeded could report as a failure.** Every write tool now marks the point at which the data
+  file changes. A failure after that — saving the item, or building the response — returns `applied: true` with a
+  warning instead of an error, so a caller cannot be misled into retrying a change that already landed. Saving an
+  already-changed item no longer throws either: it reports `persisted: false`. This surfaced as
+  `update_reminder` returning a NullPointerException on every call while having applied the change correctly.
 - **Signing**: `signExt` looked for the signed archive in the project directory, but the signing tool writes it
   beside the file it signed, in `dist/`. The rename therefore never happened and `dist/mcpserver.mxt` was left
   as the *unsigned* jar, with the signed `dist/s-mcpserver.mxt` sitting next to it unnoticed. The task now finds

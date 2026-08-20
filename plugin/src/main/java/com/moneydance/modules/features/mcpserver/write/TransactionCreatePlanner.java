@@ -114,8 +114,9 @@ final class TransactionCreatePlanner {
         String summary = "Create " + toCreate.size() + " transaction" + (toCreate.size() == 1 ? "" : "s")
             + (skips.isEmpty() ? "" : ", skipping " + skips.size() + " already recorded");
 
-        return new WritePlan(summary, changes, false, () -> {
+        return new WritePlan(summary, changes, false, progress -> {
             List<ParentTxn> createdTxns = TransactionBuilder.createAll(book, toCreate, accounts);
+            progress.mark();
 
             JsonArrayBuilder results = new JsonArrayBuilder();
             int next = 0;

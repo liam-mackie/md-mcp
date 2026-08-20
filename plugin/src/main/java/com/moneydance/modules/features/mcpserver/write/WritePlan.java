@@ -14,7 +14,28 @@ public final class WritePlan {
 
     /** The change itself. Runs on the Swing thread, with the data file open. */
     public interface Apply {
-        JsonObjectBuilder run() throws Exception;
+        JsonObjectBuilder run(Progress progress) throws Exception;
+    }
+
+    /**
+     * How an apply step reports that the data file has been changed.
+     *
+     * Anything can fail, including the code that builds the response after the
+     * change has landed. Marking the moment the change is done is what lets a
+     * failure afterwards be reported as "this happened, the answer is incomplete"
+     * rather than as a failed write that a caller would sensibly retry.
+     */
+    public static final class Progress {
+        private volatile boolean applied;
+
+        /** Call immediately after the data file has been changed. */
+        public void mark() {
+            applied = true;
+        }
+
+        public boolean hasApplied() {
+            return applied;
+        }
     }
 
     private final String summary;
@@ -52,7 +73,7 @@ public final class WritePlan {
             .build();
     }
 
-    JsonObjectBuilder apply() throws Exception {
-        return apply.run();
+    JsonObjectBuilder apply(Progress progress) throws Exception {
+        return apply.run(progress);
     }
 }

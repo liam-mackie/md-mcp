@@ -126,7 +126,7 @@ public class UpdateReminderTool extends WriteTool {
         String summary = "Update reminder \"" + reminder.getDescription() + "\" ("
             + String.join(", ", updatedFields) + ")";
 
-        return new WritePlan(summary, changes, false, () -> {
+        return new WritePlan(summary, changes, false, progress -> {
             MoneydanceSyncableItem before = UndoScope.snapshot(reminder);
             for (Runnable edit : edits) edit.run();
 
@@ -137,17 +137,23 @@ public class UpdateReminderTool extends WriteTool {
                 reminder.setTransaction(txn);
             }
 
-            reminder.syncItem();
-            UndoScope.recordModifications(book, List.of(before), List.of(reminder));
+            // The reminder has changed in memory: every reader sees it from here on,
+            // so anything that fails after this point is a reporting problem, not a
+            // failed write.
+            progress.mark();
+            boolean persisted = syncQuietly(reminder);
+            UndoScope.recordModification(book, before, reminder);
 
             JsonArrayBuilder fields = new JsonArrayBuilder();
             for (String field : updatedFields) fields.add(field);
-            return new JsonObjectBuilder()
+            JsonObjectBuilder result = new JsonObjectBuilder()
                 .put("id", reminder.getUUID())
                 .putArray("updated_fields", fields)
                 .put("next_due_date", DateUtil.encodeIsoDate(
                     com.moneydance.modules.features.mcpserver.tools.GetRemindersTool
                         .nextOccurrence(reminder, DateUtil.getToday())));
+            notePersistenceFailure(result, persisted);
+            return result;
         });
     }
 

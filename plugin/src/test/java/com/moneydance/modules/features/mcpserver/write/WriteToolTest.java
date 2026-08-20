@@ -24,10 +24,22 @@ public class WriteToolTest {
     private class SampleWriteTool extends WriteTool {
         private final boolean destructive;
         private final int changes;
+        /** Where in the apply step to blow up: never, before the change, or after it. */
+        private String failAt = "never";
 
         SampleWriteTool(boolean destructive, int changes) {
             this.destructive = destructive;
             this.changes = changes;
+        }
+
+        SampleWriteTool failingAfterTheChange() {
+            this.failAt = "after";
+            return this;
+        }
+
+        SampleWriteTool failingBeforeTheChange() {
+            this.failAt = "before";
+            return this;
         }
 
         @Override public String getName() { return "sample_write"; }
@@ -42,8 +54,11 @@ public class WriteToolTest {
                     JsonParser.getString(paramsJson, "payee")));
             }
             return new WritePlan("would change " + changes, items, destructive,
-                () -> {
+                progress -> {
+                    if ("before".equals(failAt)) throw new IllegalStateException("could not start");
                     applied.incrementAndGet();
+                    progress.mark();
+                    if ("after".equals(failAt)) throw new NullPointerException("while building the response");
                     return new JsonObjectBuilder().put("ok", true);
                 });
         }
@@ -206,5 +221,30 @@ public class WriteToolTest {
         assertTrue(isError(response));
         assertTrue(textOf(response).contains("backup"), textOf(response));
         assertEquals(0, applied.get(), "nothing may be written without a backup");
+    }
+
+    @Test
+    void testAFailureAfterTheChangeIsNotReportedAsAFailedWrite() {
+        String response = new SampleWriteTool(false, 1).failingAfterTheChange()
+            .execute("{\"dry_run\":false,\"skip_backup\":true}", CONTEXT);
+
+        assertEquals(1, applied.get(), "the change did happen");
+        assertFalse(isError(response),
+            "reporting a change that landed as an error invites a retry that applies it twice");
+
+        Map<String, Object> result = resultOf(response);
+        assertEquals(Boolean.TRUE, result.get("applied"));
+        assertNotNull(result.get("warning"), "the caller has to be told the response is incomplete");
+        assertTrue(String.valueOf(result.get("warning")).toLowerCase().contains("retry"),
+            "and told not to retry: " + result.get("warning"));
+    }
+
+    @Test
+    void testAFailureBeforeTheChangeIsStillAnError() {
+        String response = new SampleWriteTool(false, 1).failingBeforeTheChange()
+            .execute("{\"dry_run\":false,\"skip_backup\":true}", CONTEXT);
+
+        assertEquals(0, applied.get());
+        assertTrue(isError(response));
     }
 }

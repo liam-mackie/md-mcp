@@ -75,6 +75,21 @@ final class ReminderWriter {
         return template;
     }
 
+    /**
+     * Where a reminder's "dealt with up to" date lands after committing an
+     * occurrence. Moneydance keeps one date rather than a list, so it is a
+     * high-water mark: backfilling a missed occurrence from months ago must not
+     * pull it backwards, which would make every occurrence in between due again.
+     */
+    static int advanceAcknowledgement(int previous, int committed) {
+        return Math.max(previous, committed);
+    }
+
+    /** Whether committing this occurrence moves the mark at all. */
+    static boolean movesAcknowledgement(int previous, int committed) {
+        return committed > previous;
+    }
+
     static Reminder requireReminder(AccountBook book, String id) throws WriteException {
         for (Reminder reminder : book.getReminders().getAllReminders()) {
             if (reminder != null && id.equals(reminder.getUUID())) return reminder;

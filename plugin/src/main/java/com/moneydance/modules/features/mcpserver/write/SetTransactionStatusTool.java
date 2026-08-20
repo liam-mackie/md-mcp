@@ -112,22 +112,30 @@ public class SetTransactionStatusTool extends WriteTool {
             + " as " + GetTransactionsTool.statusName(status)
             + (unchanged > 0 ? ", leaving " + unchanged + " already at that status" : "");
 
-        return new WritePlan(summary, changes, false, () -> {
+        return new WritePlan(summary, changes, false, progress -> {
             List<MoneydanceSyncableItem> before = new ArrayList<>();
             List<MoneydanceSyncableItem> after = new ArrayList<>();
+            int unsaved = 0;
+
             for (AbstractTxn txn : toChange) {
                 before.add(UndoScope.snapshot(txn));
                 txn.setStatus(newStatus);
-                txn.syncItem();
+                // Marked from the first one onward: a batch that stops half way
+                // through has still changed the file, and must not read as untouched.
+                progress.mark();
+                if (!syncQuietly(txn)) unsaved++;
                 book.getTransactionSet().txnModified(txn);
                 after.add(txn);
             }
             UndoScope.recordModifications(book, before, after);
 
-            return new JsonObjectBuilder()
+            JsonObjectBuilder result = new JsonObjectBuilder()
                 .put("changed_count", toChange.size())
                 .put("unchanged_count", unchangedCount)
                 .put("status", GetTransactionsTool.statusName(newStatus));
+            notePersistenceFailure(result, unsaved == 0);
+            if (unsaved > 0) result.put("unsaved_count", unsaved);
+            return result;
         });
     }
 

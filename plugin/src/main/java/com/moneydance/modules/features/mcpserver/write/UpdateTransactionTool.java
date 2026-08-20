@@ -148,19 +148,23 @@ public class UpdateTransactionTool extends WriteTool {
         String summary = "Update " + txn.getDescription() + " on " + DateUtil.encodeIsoDate(txn.getDateInt())
             + " (" + String.join(", ", updatedFields) + ")";
 
-        return new WritePlan(summary, changes, false, () -> {
+        return new WritePlan(summary, changes, false, progress -> {
             MoneydanceSyncableItem before = UndoScope.snapshot(txn);
             for (Runnable edit : edits) edit.run();
             if (newSplits != null) {
                 TransactionBuilder.replaceSplits(book, txn, account, newSplits, splitStatus, splitDate);
             }
-            txn.syncItem();
+            progress.mark();
+            boolean persisted = syncQuietly(txn);
             book.getTransactionSet().txnModified(txn);
-            UndoScope.recordModifications(book, List.of(before), List.of(txn));
+            UndoScope.recordModification(book, before, txn);
 
             JsonArrayBuilder fields = new JsonArrayBuilder();
             for (String field : updatedFields) fields.add(field);
-            return new JsonObjectBuilder().put("id", txn.getUUID()).putArray("updated_fields", fields);
+            JsonObjectBuilder result = new JsonObjectBuilder()
+                .put("id", txn.getUUID()).putArray("updated_fields", fields);
+            notePersistenceFailure(result, persisted);
+            return result;
         });
     }
 

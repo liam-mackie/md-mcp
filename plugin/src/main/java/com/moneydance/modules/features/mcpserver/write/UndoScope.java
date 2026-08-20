@@ -45,6 +45,20 @@ public final class UndoScope {
     }
 
     /**
+     * Records one changed item. A before-state of null — which is what a snapshot
+     * that could not be taken looks like — costs the undo entry and nothing else.
+     */
+    public static void recordModification(AccountBook book, MoneydanceSyncableItem before,
+                                          MoneydanceSyncableItem after) {
+        if (after == null) return;
+        if (before == null) {
+            McpLogger.log("No before-state available, so this change gets no undo entry");
+            return;
+        }
+        recordModifications(book, List.of(before), List.of(after));
+    }
+
+    /**
      * @param before snapshots taken before the change, one per changed item
      * @param after the changed items themselves, in the same order
      */

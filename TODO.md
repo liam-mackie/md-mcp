@@ -52,10 +52,12 @@ Closes the read gaps that made forecast indistinguishable from fact.
 - [x] **Account anchors**: `start_balance`, `opening_date`, `cleared_balance`,
       `reconciling_balance`, and opt-in last-reconciled date and balance.
 
-> **Known SDK limit:** Moneydance records no link from a committed transaction back to the
-> reminder that created it — committing copies the template with `duplicateAsNew()` and stamps
-> nothing. `created_by_reminder_id` is therefore only populated for transactions this server
-> posts itself.
+> **How reminder provenance actually works:** auto-committing stamps the new transaction's own id
+> as `<reminderUUID>.<YYYYMMDD>` (`ReminderSet.checkAutoCommits`), which is both a back-reference
+> and Moneydance's guard against posting an occurrence twice. `get_transactions` recovers
+> `created_by_reminder_id` and `reminder_occurrence_date` from it, and `commit_reminder` writes the
+> same id. Committing by hand from the notification window stamps nothing, so those reminders stay
+> untraceable.
 
 ## [x] Phase 4: Guarded Writes
 

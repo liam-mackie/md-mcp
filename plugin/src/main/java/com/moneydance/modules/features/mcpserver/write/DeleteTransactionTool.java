@@ -81,8 +81,9 @@ public class DeleteTransactionTool extends WriteTool {
             + MoneyParser.format(txn.getValue(), places) + " on " + DateUtil.encodeIsoDate(txn.getDateInt())
             + " from " + account.getFullAccountName();
 
-        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), true, () -> {
+        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), true, progress -> {
             book.getTransactionSet().removeTxn(txn);
+            progress.mark();
             UndoScope.recordDeletions(book, List.of(txn));
             return new JsonObjectBuilder().put("id", id).put("deleted", true);
         });

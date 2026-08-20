@@ -150,7 +150,7 @@ public class CreateReminderTool extends WriteTool {
             + ReminderWriter.describeFrequency(frequency, startDate).toLowerCase()
             + " from " + DateUtil.encodeIsoDate(startDate);
 
-        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), false, () -> {
+        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), false, progress -> {
             Reminder reminder = new Reminder(book);
             reminder.setDescription(name);
             if (finalMemo != null) reminder.setMemo(finalMemo);
@@ -167,6 +167,7 @@ public class CreateReminderTool extends WriteTool {
             }
 
             book.getReminders().addReminder(reminder);
+            progress.mark();
             UndoScope.recordCreations(book, List.of(reminder));
 
             return new JsonObjectBuilder()

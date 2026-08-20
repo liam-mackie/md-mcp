@@ -95,14 +95,32 @@ public abstract class WriteTool implements McpTool {
 
         if (needsConfirmation) TOKENS.consume(token, getName(), plan.describe());
 
+        WritePlan.Progress progress = new WritePlan.Progress();
         JsonObjectBuilder result;
         try {
-            result = EdtRunner.runAndWait(plan::apply);
-        } catch (WriteException e) {
-            return errorResponse(e.getMessage());
+            result = EdtRunner.runAndWait(() -> plan.apply(progress));
         } catch (Exception e) {
             McpLogger.log(getName() + " failed while applying: " + e);
-            return errorResponse("The change failed while being applied: " + e);
+            e.printStackTrace(System.err);
+
+            if (progress.hasApplied()) {
+                // The data file has already changed. Reporting this as a failure
+                // would invite a retry that applies it a second time.
+                return textResponse(new JsonObjectBuilder()
+                    .put("dry_run", false)
+                    .put("applied", true)
+                    .put("summary", plan.summary())
+                    .put("change_count", plan.changeCount())
+                    .put("warning", "The change was applied, but building the response failed, so the detail "
+                        + "below is incomplete. Do not retry this call: it would apply the change again. "
+                        + "Re-read the data to confirm the result.")
+                    .put("error_after_applying", String.valueOf(e))
+                    .build());
+            }
+
+            if (e instanceof WriteException) return errorResponse(e.getMessage());
+            return errorResponse("The change failed while being applied and was not recorded as applied: " + e
+                + ". Re-read the data before retrying.");
         }
 
         result.put("dry_run", false)
@@ -152,6 +170,32 @@ public abstract class WriteTool implements McpTool {
         WriteAccess.recordBackup(archive.getAbsolutePath());
         McpLogger.log("Backed up the data folder before the first write of this session");
         return archive.getAbsolutePath();
+    }
+
+    /**
+     * Persists an item that has already been changed in memory.
+     *
+     * Returns false rather than throwing. The change is live to every reader in
+     * the process by this point, so a failure here is something to report, not a
+     * reason to make a successful edit look like a failed one.
+     */
+    protected static boolean syncQuietly(com.infinitekind.moneydance.model.MoneydanceSyncableItem item) {
+        try {
+            item.syncItem();
+            return true;
+        } catch (Throwable t) {
+            McpLogger.log("The change was made but could not be saved: " + t);
+            t.printStackTrace(System.err);
+            return false;
+        }
+    }
+
+    /** Notes an unsaved change on the result, so the caller knows to check the file. */
+    protected static void notePersistenceFailure(JsonObjectBuilder result, boolean persisted) {
+        if (persisted) return;
+        result.put("persisted", false)
+              .put("warning", "The change was made but Moneydance could not save it. It is live in the open "
+                  + "file; check the Moneydance console, and save or close the file carefully.");
     }
 
     protected static boolean boolParam(String paramsJson, String key, boolean fallback) {

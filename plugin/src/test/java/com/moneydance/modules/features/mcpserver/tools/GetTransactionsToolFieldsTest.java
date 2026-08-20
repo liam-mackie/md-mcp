@@ -52,7 +52,8 @@ public class GetTransactionsToolFieldsTest {
 
     @Test
     void testSourceDistinguishesDownloadedFromHandKeyed() {
-        assertEquals("downloaded", GetTransactionsTool.sourceName(true));
-        assertEquals("manual", GetTransactionsTool.sourceName(false));
+        String ordinaryId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        assertEquals("downloaded", GetTransactionsTool.sourceName(true, ordinaryId));
+        assertEquals("manual", GetTransactionsTool.sourceName(false, ordinaryId));
     }
 }

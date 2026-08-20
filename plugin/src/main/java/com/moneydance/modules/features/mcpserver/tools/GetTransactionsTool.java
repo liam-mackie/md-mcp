@@ -29,6 +29,13 @@ public class GetTransactionsTool implements McpTool {
     private static final String PARAM_RECONCILED_AS_OF = "rec_asof";
 
     /**
+     * A syncable item's own id lives under this parameter, so writing it sets the
+     * transaction's UUID. Moneydance uses that to give an auto-committed reminder
+     * transaction a deterministic id and thereby refuse to post one twice.
+     */
+    public static final String PARAM_ID = "id";
+
+    /**
      * Parameter this plugin stamps on transactions it posts from a reminder.
      * Moneydance itself records no link from a committed transaction back to the
      * reminder that produced it, so this is only present on rows the MCP server wrote.
@@ -44,9 +51,10 @@ public class GetTransactionsTool implements McpTool {
     public String getDescription() {
         return "Queries historical transactions across accounts with optional filtering, returned oldest first "
             + "in pages. Includes splits, tags, clearing status, reconcile date, entry timestamp, and the "
-            + "provenance fields source (downloaded|manual) and fitid. Note that Moneydance stores no link from "
-            + "a committed transaction back to the reminder that created it, so created_by_reminder_id appears "
-            + "only on transactions this server posted itself.";
+            + "provenance fields source (downloaded|reminder|manual) and fitid. A reminder that Moneydance "
+            + "auto-commits gives its transaction a deterministic id, so those report created_by_reminder_id and "
+            + "reminder_occurrence_date; a reminder committed by hand from the notification window leaves no "
+            + "trace, so the absence of those fields does not prove a person typed it.";
     }
 
     @Override
@@ -63,7 +71,7 @@ public class GetTransactionsTool implements McpTool {
                 "\"offset\":{\"type\":\"integer\",\"description\":\"Zero-based index of the first transaction to return. Defaults to 0.\"}" +
                 "}," +
                 "\"required\":[\"start_date\",\"end_date\"]," +
-                "\"description\":\"Returns {transactions, total_count, returned, offset, limit, has_more, truncated}. total_count is the number of matches in the whole ledger, not just this page. Each transaction has: id, date, amount, payee, memo, account, account_id, category, category_id, status (Uncleared, Reconciling, Cleared), tags, splits, cheque_number, date_entered, reconciled_date, source, fitid.\"" +
+                "\"description\":\"Returns {transactions, total_count, returned, offset, limit, has_more, truncated}. total_count is the number of matches in the whole ledger, not just this page. Each transaction has: id, date, amount, payee, memo, account, account_id, category, category_id, status (Uncleared, Reconciling, Cleared), tags, splits, cheque_number, date_entered, reconciled_date, source, fitid, created_by_reminder_id, reminder_occurrence_date.\"" +
                 "}";
     }
 
@@ -164,7 +172,7 @@ public class GetTransactionsTool implements McpTool {
             .put("account", txn.getAccount().getFullAccountName())
             .put("account_id", txn.getAccount().getUUID())
             .put("status", statusName(txn.getStatus()))
-            .put("source", sourceName(txn.wasDownloaded()));
+            .put("source", sourceName(txn.wasDownloaded(), txn.getUUID()));
 
         // Tags
         java.util.List<String> keywords = txn.getKeywords();
@@ -238,10 +246,19 @@ public class GetTransactionsTool implements McpTool {
         String fiId = txn.getFIID();
         if (fiId != null && !fiId.trim().isEmpty()) txnObj.put("fi_id", fiId);
 
-        String reminderId = txn.getParameter(PARAM_REMINDER_ID, null);
-        if (reminderId != null && !reminderId.trim().isEmpty()) {
+        // Either Moneydance's own deterministic id, or the stamp this server writes
+        // when it posts from a reminder.
+        String reminderId = reminderIdFromTxnId(txn.getUUID());
+        if (reminderId == null) {
+            String stamped = txn.getParameter(PARAM_REMINDER_ID, null);
+            if (stamped != null && !stamped.trim().isEmpty()) reminderId = stamped.trim();
+        }
+        if (reminderId != null) {
             txnObj.put("created_by_reminder_id", reminderId);
         }
+
+        String occurrence = reminderOccurrenceFromTxnId(txn.getUUID());
+        if (occurrence != null) txnObj.put("reminder_occurrence_date", occurrence);
     }
 
     /** Chronological, with stable tie-breaks so that offset paging is repeatable. */
@@ -266,8 +283,51 @@ public class GetTransactionsTool implements McpTool {
         return "Uncleared";
     }
 
-    public static String sourceName(boolean wasDownloaded) {
-        return wasDownloaded ? "downloaded" : "manual";
+    public static String sourceName(boolean wasDownloaded, String txnId) {
+        if (wasDownloaded) return "downloaded";
+        return reminderIdFromTxnId(txnId) != null ? "reminder" : "manual";
+    }
+
+    /**
+     * The reminder that auto-committed this transaction, or null if none did.
+     *
+     * Moneydance commits a reminder by copying its template and stamping the copy
+     * with a deterministic id — the reminder's UUID, a dot, and the occurrence
+     * date — which doubles as its guard against posting the same occurrence twice.
+     * Reminders committed by hand from the notification window get an ordinary
+     * random id and leave no trace, so a null here does not prove a transaction
+     * was typed by a person.
+     */
+    public static String reminderIdFromTxnId(String txnId) {
+        return splitReminderTxnId(txnId, 0);
+    }
+
+    /** The occurrence date an auto-committed transaction was posted for, as an ISO date. */
+    public static String reminderOccurrenceFromTxnId(String txnId) {
+        String date = splitReminderTxnId(txnId, 1);
+        return date == null ? null : DateUtil.encodeIsoDate(Integer.parseInt(date));
+    }
+
+    /** Builds an id the way Moneydance does, so a commit cannot post the same occurrence twice. */
+    public static String txnIdForOccurrence(String reminderId, int occurrenceDate) {
+        return reminderId + "." + occurrenceDate;
+    }
+
+    private static String splitReminderTxnId(String txnId, int part) {
+        if (txnId == null) return null;
+
+        int dot = txnId.indexOf('.');
+        if (dot <= 0 || dot != txnId.lastIndexOf('.')) return null;
+
+        String reminderId = txnId.substring(0, dot);
+        String date = txnId.substring(dot + 1);
+        if (date.length() != 8 || !date.chars().allMatch(Character::isDigit)) return null;
+
+        int month = Integer.parseInt(date.substring(4, 6));
+        int day = Integer.parseInt(date.substring(6, 8));
+        if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+        return part == 0 ? reminderId : date;
     }
 
     /**

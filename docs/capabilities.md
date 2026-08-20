@@ -111,7 +111,16 @@ Two habits keep an agent from drawing conclusions from a partial answer.
 
 `total_count` is the number of matches in the whole ledger, not the number in this page. When `has_more` is true, page through with `offset` rather than treating what you have as the full set. Transactions come back oldest first so that paging is stable.
 
-**Provenance.** Each transaction reports `source`: `downloaded` for rows that came from a bank feed (these also carry `fitid`), `manual` for everything else. Moneydance stores no link from a committed transaction back to the reminder that created it, so `created_by_reminder_id` is present only on transactions this server posted itself. A reminder's own history is read from its `last_committed_date`, not from the register.
+**Provenance.** Each transaction reports `source`: `downloaded` for rows that came from a bank feed (these also
+carry `fitid`), `reminder` for rows a reminder posted, `manual` for everything else.
+
+Moneydance auto-commits a reminder by copying its template and giving the copy a deterministic id — the
+reminder's UUID, a dot, and the occurrence date — which is also how it refuses to post the same occurrence
+twice. Those transactions report `created_by_reminder_id` and `reminder_occurrence_date`, recovered from that
+id, and this server posts with the same convention. A reminder committed by hand from Moneydance's notification
+window gets an ordinary random id and leaves no trace, so an absent `created_by_reminder_id` does not prove a
+person typed the row. A reminder's own `last_committed_date` remains the reliable record of what it has dealt
+with.
 
 
 ---
@@ -139,3 +148,8 @@ Writing is off until you turn it on, and every layer below is on by default.
    doubling the register.
 7. **Applied on Moneydance's own thread.** Changes are handed to the Swing event thread, which is where the
    data model and the register expect to be touched.
+8. **A failure after the change says so.** Each tool marks the moment the data file actually changes. If
+   anything then goes wrong — saving, or building the response — the result comes back as `applied: true` with a
+   `warning` rather than as an error, because an error invites a retry that would apply the change twice. Only a
+   failure before that point is reported as a failed write. **Never retry a call that returned `applied: true`;
+   re-read instead.**

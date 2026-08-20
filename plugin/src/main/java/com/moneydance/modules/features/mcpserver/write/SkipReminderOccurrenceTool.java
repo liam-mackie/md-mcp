@@ -80,18 +80,21 @@ public class SkipReminderOccurrenceTool extends WriteTool {
             + (alsoSkipped.isEmpty() ? "" : ", which also marks " + alsoSkipped.size() + " earlier one"
                 + (alsoSkipped.size() == 1 ? "" : "s") + " as dealt with");
 
-        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), false, () -> {
+        return new WritePlan(summary, new JsonArrayBuilder().addObject(change), false, progress -> {
             MoneydanceSyncableItem before = UndoScope.snapshot(reminder);
             reminder.setAcknowledgedInt(date);
-            reminder.syncItem();
-            UndoScope.recordModifications(book, List.of(before), List.of(reminder));
+            progress.mark();
+            boolean persisted = syncQuietly(reminder);
+            UndoScope.recordModification(book, before, reminder);
 
-            return new JsonObjectBuilder()
+            JsonObjectBuilder result = new JsonObjectBuilder()
                 .put("id", reminder.getUUID())
                 .put("last_committed_date", DateUtil.encodeIsoDate(date))
                 .put("next_due_date", DateUtil.encodeIsoDate(
                     com.moneydance.modules.features.mcpserver.tools.GetRemindersTool
                         .nextOccurrence(reminder, DateUtil.addDays(date, 1))));
+            notePersistenceFailure(result, persisted);
+            return result;
         });
     }
 }

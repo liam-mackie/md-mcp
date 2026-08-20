@@ -135,7 +135,7 @@ public class ReconcileAccountTool extends WriteTool {
         final long reportedCleared = clearedBalance;
         final long reportedStatement = statementBalance;
 
-        return new WritePlan(summary, changes, createAdjustment, () -> {
+        return new WritePlan(summary, changes, createAdjustment, progress -> {
             JsonObjectBuilder result = new JsonObjectBuilder()
                 .put("account", account.getFullAccountName())
                 .put("account_id", account.getUUID())
@@ -153,6 +153,7 @@ public class ReconcileAccountTool extends WriteTool {
             }
 
             ParentTxn posted = TransactionBuilder.create(book, toPost, account);
+            progress.mark();
             UndoScope.recordCreations(book, List.of(posted));
 
             result.put("difference", MoneyParser.format(0L, places));
