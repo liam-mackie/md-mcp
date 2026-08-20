@@ -7,11 +7,16 @@ import com.moneydance.modules.features.mcpserver.json.JsonObjectBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonParser;
 import com.moneydance.modules.features.mcpserver.utils.DateUtil;
 import com.moneydance.modules.features.mcpserver.utils.AccountHelper;
+import com.moneydance.modules.features.mcpserver.utils.ReconciliationInfo;
 
 /**
  * Implementation of the 'get_accounts' tool.
  */
 public class GetAccountsTool implements McpTool {
+
+    /** Reconcile parameters Moneydance writes on a transaction; see AbstractTxn.TAG_RECON_DATE. */
+    private static final String PARAM_RECONCILED_DATE = "rec_dt";
+    private static final String PARAM_RECONCILED_AS_OF = "rec_asof";
 
     @Override
     public String getName() {
@@ -20,7 +25,7 @@ public class GetAccountsTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Lists all accounts (bank, credit card, investment, loan, asset) with their balances, status, and metadata (ticker, account number, notes). Supports historical dates and balance types. Use this tool to discover account IDs, types (e.g., to identify investment or credit card accounts), and details before performing scoped calculations or operations on a subset of accounts.";
+        return "Lists all accounts (bank, credit card, investment, loan, asset) with their balances, status, and metadata (ticker, account number, notes). Also returns each account's opening balance and opening date, and its cleared and reconciling balances. Supports historical dates and balance types. Use this tool to discover account IDs, types (e.g., to identify investment or credit card accounts), and details before performing scoped calculations or operations on a subset of accounts.";
     }
 
     @Override
@@ -31,9 +36,10 @@ public class GetAccountsTool implements McpTool {
                 "\"as_of_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD). Defaults to today.\"}," +
                 "\"cleared_only\":{\"type\":\"boolean\",\"description\":\"If true, only includes cleared transactions in the balance calculation. Defaults to false.\"}," +
                 "\"include_inactive\":{\"type\":\"boolean\",\"description\":\"Whether to include inactive accounts. Defaults to true.\"}," +
-                "\"include_hidden\":{\"type\":\"boolean\",\"description\":\"Whether to include hidden accounts. Defaults to true.\"}" +
+                "\"include_hidden\":{\"type\":\"boolean\",\"description\":\"Whether to include hidden accounts. Defaults to true.\"}," +
+                "\"include_reconciliation\":{\"type\":\"boolean\",\"description\":\"Work out when each account was last reconciled and what it was reconciled to. Off by default because it reads every transaction in the account.\"}" +
                 "}," +
-                "\"description\":\"Returns account details including: id, name, type, balance, balance_base, currency, ticker, account_number, notes, is_inactive, is_hidden.\"" +
+                "\"description\":\"Returns account details including: id, name, type, balance, balance_base, total_balance, currency, ticker, account_number, notes, is_inactive, is_hidden, start_balance, opening_date, cleared_balance, reconciling_balance, and (with include_reconciliation) last_reconciled_date, last_reconciled_statement_date, last_reconciled_balance.\"" +
                 "}";
     }
 
@@ -59,6 +65,10 @@ public class GetAccountsTool implements McpTool {
         String incHiddenStr = JsonParser.getString(paramsJson, "include_hidden");
         if (incHiddenStr != null) includeHidden = Boolean.parseBoolean(incHiddenStr);
 
+        boolean includeReconciliation = false;
+        String incReconStr = JsonParser.getString(paramsJson, "include_reconciliation");
+        if (incReconStr != null) includeReconciliation = Boolean.parseBoolean(incReconStr);
+
         CurrencyType base = book.getCurrencies().getBaseType();
         JsonArrayBuilder accountsArray = new JsonArrayBuilder();
         AccountIterator it = new AccountIterator(book.getRootAccount());
@@ -71,7 +81,7 @@ public class GetAccountsTool implements McpTool {
             if (!includeHidden && acct.getHideOnHomePage()) continue;
 
             if (isBalanceAccount(acct)) {
-                accountsArray.addObject(accountToJson(acct, book, mdDate, clearedOnly, base));
+                accountsArray.addObject(accountToJson(acct, book, mdDate, clearedOnly, base, includeReconciliation));
             }
         }
 
@@ -89,6 +99,15 @@ public class GetAccountsTool implements McpTool {
      * Extracted for unit testing without FeatureModuleContext.
      */
     public JsonObjectBuilder accountToJson(Account acct, AccountBook book, int mdDate, boolean clearedOnly, CurrencyType base) {
+        return accountToJson(acct, book, mdDate, clearedOnly, base, false);
+    }
+
+    /**
+     * As above, optionally working out when the account was last reconciled.
+     * That answer costs a pass over the account's transactions, so it is opt-in.
+     */
+    public JsonObjectBuilder accountToJson(Account acct, AccountBook book, int mdDate, boolean clearedOnly,
+                                           CurrencyType base, boolean includeReconciliation) {
         long balance;
         long recursiveBalanceBase;
         
@@ -115,7 +134,15 @@ public class GetAccountsTool implements McpTool {
             .put("is_inactive", acct.getAccountIsInactive())
             .put("is_hidden", acct.getHideOnHomePage())
             .put("as_of_date", DateUtil.encodeIsoDate(mdDate))
-            .put("cleared_only", clearedOnly);
+            .put("cleared_only", clearedOnly)
+            .put("start_balance", CurrencyFormatter.toDecimal(acct.getStartBalance(), acct.getCurrencyType()))
+            .put("cleared_balance", CurrencyFormatter.toDecimal(acct.getClearedBalance(), acct.getCurrencyType()))
+            .put("reconciling_balance", CurrencyFormatter.toDecimal(acct.getReconcilingBalance(), acct.getCurrencyType()));
+
+        int openingDate = acct.getCreationDateInt();
+        if (openingDate > 0) acctObj.put("opening_date", DateUtil.encodeIsoDate(openingDate));
+
+        if (includeReconciliation) addReconciliationToJson(acctObj, acct, book);
         
         // --- Metadata Extraction ---
         addMetadataToJson(acctObj, acct);
@@ -166,6 +193,27 @@ public class GetAccountsTool implements McpTool {
         }
         if (acctNum != null && !acctNum.trim().isEmpty()) {
             acctObj.put("account_number", acctNum);
+        }
+    }
+
+    /**
+     * Reports when the account was last reconciled, recovered from the reconcile
+     * parameters Moneydance writes onto the transactions themselves.
+     */
+    protected void addReconciliationToJson(JsonObjectBuilder acctObj, Account acct, AccountBook book) {
+        ReconciliationInfo info = ReconciliationInfo.none();
+        for (AbstractTxn txn : book.getTransactionSet().getTxnsForAccount(acct)) {
+            info = info.including(txn.getParameter(PARAM_RECONCILED_DATE, null),
+                                  txn.getParameter(PARAM_RECONCILED_AS_OF, null));
+        }
+        if (!info.exists()) return;
+
+        acctObj.put("last_reconciled_date", DateUtil.encodeIsoDate(info.reconciledDate));
+        acctObj.put("last_reconciled_statement_date", DateUtil.encodeIsoDate(info.statementDate));
+
+        long balance = AccountUtil.getBalanceAsOfDate(book, acct, info.statementDate, true);
+        if (balance != Long.MIN_VALUE) {
+            acctObj.put("last_reconciled_balance", CurrencyFormatter.toDecimal(balance, acct.getCurrencyType()));
         }
     }
 

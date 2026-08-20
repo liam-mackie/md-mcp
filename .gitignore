@@ -4,6 +4,7 @@ plugin/dist/
 plugin/.gradle/
 
 # Devkit (proprietary, must be downloaded separately)
+plugin/lib/*.jar
 plugin/lib/moneydance-devkit-5.1/
 plugin/lib/moneydance-devkit-5.1.tar.gz
 

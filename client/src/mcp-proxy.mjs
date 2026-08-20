@@ -54,7 +54,7 @@ rl.on('line', async (line) => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: line,
-            signal: AbortSignal.timeout(60000) // Timeout for complex calculations
+            signal: AbortSignal.timeout(300000) // Long enough for a bulk write of a few thousand transactions
         });
 
         const responseText = await response.text();

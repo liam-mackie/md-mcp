@@ -25,7 +25,9 @@ public class McpServerManager {
 
     private static final String HOST = "127.0.0.1";
     private static final int PORT = 38867;
-    private static final int MAX_CONTENT_LENGTH = 1024 * 1024; // 1MB limit
+    // Bulk writes carry every transaction in the request body, so the cap has to
+    // clear a few thousand of them.
+    private static final int MAX_CONTENT_LENGTH = 16 * 1024 * 1024;
 
     private final Main extension;
     private ServerSocket serverSocket;
@@ -54,6 +56,25 @@ public class McpServerManager {
         register(new GetSecurityPricesTool());
         register(new GetSecurityPerformanceTool());
         register(new GetCurrenciesTool());
+
+        // Register scheduling tools
+        register(new GetRemindersTool());
+        register(new GetRemindersProjectionTool());
+
+        // Register write tools. They refuse to run until writing is unlocked in
+        // the dashboard, and preview rather than apply unless asked otherwise.
+        register(new com.moneydance.modules.features.mcpserver.write.CreateBackupTool());
+        register(new com.moneydance.modules.features.mcpserver.write.CreateTransactionTool());
+        register(new com.moneydance.modules.features.mcpserver.write.CreateTransactionsTool());
+        register(new com.moneydance.modules.features.mcpserver.write.UpdateTransactionTool());
+        register(new com.moneydance.modules.features.mcpserver.write.DeleteTransactionTool());
+        register(new com.moneydance.modules.features.mcpserver.write.SetTransactionStatusTool());
+        register(new com.moneydance.modules.features.mcpserver.write.ReconcileAccountTool());
+        register(new com.moneydance.modules.features.mcpserver.write.CreateReminderTool());
+        register(new com.moneydance.modules.features.mcpserver.write.UpdateReminderTool());
+        register(new com.moneydance.modules.features.mcpserver.write.DeleteReminderTool());
+        register(new com.moneydance.modules.features.mcpserver.write.SkipReminderOccurrenceTool());
+        register(new com.moneydance.modules.features.mcpserver.write.CommitReminderTool());
 
         // Register Resources
         registerResource(new com.moneydance.modules.features.mcpserver.resources.AccountHierarchyResource());
@@ -145,7 +166,7 @@ public class McpServerManager {
 
     private void handleClient(Socket socket) {
         try (socket) {
-            socket.setSoTimeout(5000); // 5s timeout to prevent hung threads
+            socket.setSoTimeout(30000); // Enough to read a large bulk write, without leaving threads hung
             try (InputStream is = socket.getInputStream();
                  OutputStream os = socket.getOutputStream();
                  BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -210,12 +231,14 @@ public class McpServerManager {
             }
             String requestBody = new String(bodyChars, 0, read);
 
-            McpLogger.log("Request: " + requestBody);
+            // Request and response bodies carry account balances and transaction
+            // details, so only their shape is logged, never their contents.
+            McpLogger.log("Request received (" + read + " bytes)");
 
             // 6. Handle Protocol
             String responseBody = protocolHandler.handleRequest(requestBody);
 
-            McpLogger.log("Response: " + responseBody);
+            McpLogger.log("Response sent (" + responseBody.length() + " bytes)");
 
             // 7. Send Response
             sendResponse(os, 200, "OK", "application/json", responseBody);

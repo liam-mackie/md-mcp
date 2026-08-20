@@ -1,5 +1,7 @@
 package com.moneydance.modules.features.mcpserver;
 
+import com.moneydance.modules.features.mcpserver.write.WriteAccess;
+
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
@@ -13,6 +15,8 @@ public class McpSettingsWindow extends JFrame {
 
     private final BridgeManager bridgeManager = new BridgeManager();
     private final JTextArea jsonArea;
+    private final JCheckBox allowWrites = new JCheckBox("Allow AI agents to change this file");
+    private final JLabel writeStatus = new JLabel();
 
     public McpSettingsWindow() {
         setTitle("AI Agent Bridge (MCP) Dashboard");
@@ -55,6 +59,7 @@ public class McpSettingsWindow extends JFrame {
         copyBtn.setPreferredSize(new Dimension(250, 40));
         copyBtn.addActionListener(e -> copyToClipboard());
         
+        footerPanel.add(buildWritePanel(), BorderLayout.NORTH);
         footerPanel.add(copyBtn, BorderLayout.CENTER);
         
         JLabel helpLabel = new JLabel("<html>Node.js: You need Node.js (version 18 or higher) to run the bridge proxy. " +
@@ -78,6 +83,64 @@ public class McpSettingsWindow extends JFrame {
         add(panel);
         
         refreshData();
+    }
+
+    /**
+     * The write switch. Off whenever the extension loads or a data file is
+     * opened or closed, so allowing changes is always a deliberate act.
+     */
+    private JPanel buildWritePanel() {
+        JPanel panel = new JPanel(new BorderLayout(5, 5));
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Color.LIGHT_GRAY),
+                new EmptyBorder(10, 0, 10, 0)));
+
+        allowWrites.setSelected(WriteAccess.isUnlocked());
+        allowWrites.addActionListener(e -> toggleWrites());
+
+        writeStatus.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        updateWriteStatus();
+
+        panel.add(allowWrites, BorderLayout.NORTH);
+        panel.add(writeStatus, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void toggleWrites() {
+        if (!allowWrites.isSelected()) {
+            WriteAccess.lock();
+            updateWriteStatus();
+            return;
+        }
+
+        int choice = JOptionPane.showConfirmDialog(this,
+                "<html><body style='width: 360px;'>This lets a connected AI agent add, change and delete "
+                        + "transactions and reminders in this file.<br><br>"
+                        + "Every change is previewed first and has to be confirmed, deletions need a second "
+                        + "confirmation, and a copy of your data folder is taken before the first change. "
+                        + "Changes can be undone from Edit &gt; Undo.<br><br>"
+                        + "Writing locks itself again when this file is closed.</body></html>",
+                "Allow changes?", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+
+        if (choice == JOptionPane.OK_OPTION) {
+            WriteAccess.unlock();
+        } else {
+            allowWrites.setSelected(false);
+        }
+        updateWriteStatus();
+    }
+
+    private void updateWriteStatus() {
+        if (!WriteAccess.isUnlocked()) {
+            writeStatus.setForeground(new Color(0, 110, 60));
+            writeStatus.setText("Read-only. Agents can read your data but cannot change it.");
+            return;
+        }
+        writeStatus.setForeground(new Color(160, 60, 0));
+        String backup = WriteAccess.backupPath();
+        writeStatus.setText(backup == null
+                ? "Changes allowed. A backup will be taken before the first one."
+                : "Changes allowed. Backup: " + backup);
     }
 
     private void refreshData() {

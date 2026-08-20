@@ -38,19 +38,55 @@ These tools allow the agent to answer basic financial questions.
   - [x] Aggregated position performance across multiple investment accounts.
 - [x] **TDD Hardening**: Dynamic proxy-based test suite for SDK binary isolation.
 
+## [x] Phase 3: Scheduling & Provenance (Read)
+
+Closes the read gaps that made forecast indistinguishable from fact.
+
+- [x] `get_reminders`: every scheduled reminder, including never-fired, future and ended ones,
+      with the full recurrence rule rather than a label.
+- [x] `get_reminders_projection`: what the reminders will post over a window, with totals per account.
+- [x] **Paging**: `get_transactions` and `get_reminders` return `total_count`, `has_more` and
+      `truncated` instead of silently stopping at a cap.
+- [x] **Provenance on transactions**: `source` (downloaded/manual), `fitid`, `date_entered`,
+      `reconciled_date`, `last_modified`.
+- [x] **Account anchors**: `start_balance`, `opening_date`, `cleared_balance`,
+      `reconciling_balance`, and opt-in last-reconciled date and balance.
+
+> **Known SDK limit:** Moneydance records no link from a committed transaction back to the
+> reminder that created it — committing copies the template with `duplicateAsNew()` and stamps
+> nothing. `created_by_reminder_id` is therefore only populated for transactions this server
+> posts itself.
+
+## [x] Phase 4: Guarded Writes
+
+Writing is locked until the user unlocks it in the dashboard, previews by default, and fails closed.
+
+- [x] **Safety layer first**: `WriteTool` / `WritePlan`, in-memory unlock (`WriteAccess`), `dry_run` defaulting
+      to true, single-use confirmation tokens bound to a re-planned description, automatic backup before the
+      first write of a session, one undo entry per call, changes applied on the Swing event thread.
+- [x] **Transactions**: `create_transaction`, `create_transactions` (all-or-nothing batch, `external_id`
+      idempotency), `update_transaction`, `delete_transaction`.
+- [x] **Reconciliation**: `set_transaction_status` (bulk, by id or account and date range),
+      `reconcile_account` (difference, optional balancing entry).
+- [x] **Reminders**: `create_reminder`, `update_reminder`, `delete_reminder`, `commit_reminder`,
+      `skip_reminder_occurrence`.
+- [x] **Backups**: `create_backup`, plus the automatic one.
+- [x] **Reminder provenance**: reminders stamp their id on their transaction template, and Moneydance commits by
+      copying that template, so transactions posted from a reminder from now on report `created_by_reminder_id`.
+
+> **Not done, and why:** `import_transactions` reusing Moneydance's own importer. The OFX and QIF import
+> machinery is not in the plugin API — only a file-based `Main.importQIFIntoAccount` and a CSV
+> `SnapshotImporter`, neither of which exposes a duplicate policy, and both of which want financial data written
+> to a temporary file. `create_transactions` with `external_id` covers the same ground without that.
+
 ## [ ] Future Roadmap
 >
 > **Security Note:** Write operations require explicit user approval and are architected as "Human-in-the-loop."
 
 - [ ] **Security Price Updates**: Tool to push historical/current prices for any security.
-- [ ] **Transaction Tagging**: AI-driven categorization for "Uncategorized" items.
-- [ ] **Memo Cleanup**: Automate the renaming of messy bank descriptions.
-- [ ] **Bill Reminders**: `get_reminders` for upcoming payment tracking.
 - [ ] **Budget Analysis**: `get_budgets` to compare actual spending against limits.
 - [ ] **Prompts Library**: Pre-built AI prompts for "Portfolio Audits" and "Tax Prep."
 - [/] **AI Skills Library**: [Subscription Finder](skills/subscription-finder/) (Standard Format Complete).
-- [ ] **Safety Layer**: Implement `resources://pending-changes` to review AI edits before commitment.
-- [ ] **Batch Processing**: Support for multi-transaction categorization in a single approval step.
 
 ---
 

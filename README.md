@@ -20,11 +20,13 @@ If you are a developer looking to extend the plugin or build the `.mxt` yourself
 
 ## 🛠 Features
 
-- **Financial Tools**: Query accounts, categories, net worth, and detailed transaction history with **high-fidelity metadata** (splits, tags, clearing status).
+- **Financial Tools**: Query accounts, categories, net worth, and detailed transaction history with **high-fidelity metadata** (splits, tags, clearing status, provenance), in pages that always report the full match count.
+- **Scheduled Payments**: Read every reminder with its full recurrence rule, and project what they will post over a window before it happens.
 - **Investment Analytics**: Native gain/loss, cost basis, and ROI tracking using the internal Moneydance reporting engine.
 - **Structural Resources**: Instant discovery of account and category hierarchies.
 - **AI Automation Skills**: Pre-built templates for complex tasks like subscription auditing and tax prep.
-- **Security First**: Hardened JSON infrastructure with strictly read-only operations and localhost-only binding.
+- **Guarded Writes**: Record, correct and reconcile transactions and reminders — locked by default, previewed before they happen, confirmed with single-use tokens, backed up first, and undoable in one step.
+- **Security First**: Hardened JSON infrastructure, read-only until you say otherwise, and localhost-only binding.
 
 👉 **[View Detailed Capabilities & Examples](docs/capabilities.md)**
 

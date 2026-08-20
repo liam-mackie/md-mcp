@@ -5,16 +5,35 @@ import com.infinitekind.moneydance.model.*;
 import com.moneydance.modules.features.mcpserver.json.JsonArrayBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonObjectBuilder;
 import com.moneydance.modules.features.mcpserver.json.JsonParser;
+import com.moneydance.modules.features.mcpserver.utils.AccountHelper;
 import com.moneydance.modules.features.mcpserver.utils.DateUtil;
+import com.moneydance.modules.features.mcpserver.utils.PageWindow;
+import com.moneydance.modules.features.mcpserver.utils.PagedResult;
 
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Implementation of the 'get_transactions' tool.
  */
 public class GetTransactionsTool implements McpTool {
 
-    private static final int MAX_TRANSACTIONS = 5000;
+    private static final int DEFAULT_LIMIT = 5000;
+    private static final int MAX_LIMIT = 5000;
+
+    /**
+     * Parameter Moneydance writes on a transaction when it is marked cleared during
+     * a reconcile; see AbstractTxn.TAG_RECON_DATE.
+     */
+    private static final String PARAM_RECONCILED_DATE = "rec_dt";
+    private static final String PARAM_RECONCILED_AS_OF = "rec_asof";
+
+    /**
+     * Parameter this plugin stamps on transactions it posts from a reminder.
+     * Moneydance itself records no link from a committed transaction back to the
+     * reminder that produced it, so this is only present on rows the MCP server wrote.
+     */
+    public static final String PARAM_REMINDER_ID = "mcp.reminder_id";
 
     @Override
     public String getName() {
@@ -23,7 +42,11 @@ public class GetTransactionsTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Queries historical transactions across accounts with optional filtering. Returns details including splits, tags, and clearing status.";
+        return "Queries historical transactions across accounts with optional filtering, returned oldest first "
+            + "in pages. Includes splits, tags, clearing status, reconcile date, entry timestamp, and the "
+            + "provenance fields source (downloaded|manual) and fitid. Note that Moneydance stores no link from "
+            + "a committed transaction back to the reminder that created it, so created_by_reminder_id appears "
+            + "only on transactions this server posted itself.";
     }
 
     @Override
@@ -35,10 +58,12 @@ public class GetTransactionsTool implements McpTool {
                 "\"end_date\":{\"type\":\"string\",\"description\":\"ISO date (YYYY-MM-DD)\"}," +
                 "\"account_id\":{\"type\":\"string\",\"description\":\"Optional account UUID\"}," +
                 "\"category_id\":{\"type\":\"string\",\"description\":\"Optional category UUID\"}," +
-                "\"payee_match\":{\"type\":\"string\",\"description\":\"Optional substring match for payee\"}" +
+                "\"payee_match\":{\"type\":\"string\",\"description\":\"Optional substring match for payee\"}," +
+                "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum transactions to return. Defaults to " + DEFAULT_LIMIT + ", capped at " + MAX_LIMIT + ".\"}," +
+                "\"offset\":{\"type\":\"integer\",\"description\":\"Zero-based index of the first transaction to return. Defaults to 0.\"}" +
                 "}," +
                 "\"required\":[\"start_date\",\"end_date\"]," +
-                "\"description\":\"Returns transactions including: date, amount, payee, account, category, status (Uncleared, Reconciling, Cleared), tags (array), and splits (if multi-split).\"" +
+                "\"description\":\"Returns {transactions, total_count, returned, offset, limit, has_more, truncated}. total_count is the number of matches in the whole ledger, not just this page. Each transaction has: id, date, amount, payee, memo, account, account_id, category, category_id, status (Uncleared, Reconciling, Cleared), tags, splits, cheque_number, date_entered, reconciled_date, source, fitid.\"" +
                 "}";
     }
 
@@ -60,7 +85,7 @@ public class GetTransactionsTool implements McpTool {
         if (accountId != null) {
             Account targetAcct = book.getAccountByUUID(accountId);
             if (targetAcct != null) {
-                accountIds = com.moneydance.modules.features.mcpserver.utils.AccountHelper.getAccountAndDescendants(targetAcct);
+                accountIds = AccountHelper.getAccountAndDescendants(targetAcct);
             } else {
                 // If ID is invalid, only match the ID itself (which will likely result in 0 matches)
                 accountIds = new java.util.HashSet<>();
@@ -68,125 +93,197 @@ public class GetTransactionsTool implements McpTool {
             }
         }
 
-        com.infinitekind.moneydance.model.DateRange range = 
-            new com.infinitekind.moneydance.model.DateRange(startDate, endDate);
-        
-        com.infinitekind.moneydance.model.TxnSearch search = 
-            com.infinitekind.moneydance.model.TxnUtil.getSearch(range);
+        PageWindow page = PageWindow.fromParams(paramsJson, DEFAULT_LIMIT, MAX_LIMIT);
 
-        JsonArrayBuilder txnsArray = new JsonArrayBuilder();
-        int count = 0;
+        DateRange range = new DateRange(startDate, endDate);
+        TxnSearch search = TxnUtil.getSearch(range);
 
         TransactionSet txnSet = book.getTransactionSet();
-        com.infinitekind.moneydance.model.TxnSet txns = txnSet.getTransactions(search);
+        TxnSet txns = txnSet.getTransactions(search);
 
+        List<AbstractTxn> matches = new ArrayList<>();
         for (AbstractTxn txn : txns) {
-            if (count >= MAX_TRANSACTIONS) break;
-            
-            // Account filter (including descendants)
-            if (accountIds != null && !accountIds.contains(txn.getAccount().getUUID())) {
-                continue;
+            if (matchesFilters(txn, accountIds, categoryId, payeeMatch)) {
+                matches.add(txn);
             }
-            
-            // Category filter usually applies to the 'other' side of a ParentTxn
-            if (categoryId != null) {
-                boolean matchesCategory = false;
-                if (txn instanceof ParentTxn) {
-                    ParentTxn p = (ParentTxn) txn;
-                    for (int i = 0; i < p.getSplitCount(); i++) {
-                        if (categoryId.equals(p.getSplit(i).getAccount().getUUID())) {
-                            matchesCategory = true;
-                            break;
-                        }
-                    }
-                } else if (txn instanceof SplitTxn) {
-                    if (categoryId.equals(((SplitTxn) txn).getParentTxn().getAccount().getUUID())) {
-                        matchesCategory = true;
-                    }
-                }
-                if (!matchesCategory) continue;
-            }
+        }
 
-            if (payeeMatch != null) {
-                String payee = "";
-                if (txn instanceof ParentTxn) payee = ((ParentTxn) txn).getDescription();
-                else if (txn instanceof SplitTxn) payee = ((SplitTxn) txn).getParentTxn().getDescription();
-                
-                if (payee == null || !payee.toLowerCase().contains(payeeMatch)) continue;
-            }
+        // Paging is only meaningful over a stable order, and chronological is the
+        // order a ledger is read in.
+        matches.sort(GetTransactionsTool::compareForPaging);
 
-            // Build result object
-            JsonObjectBuilder txnObj = new JsonObjectBuilder()
-                .put("id", txn.getUUID())
-                .put("date", DateUtil.encodeIsoDate(txn.getDateInt()))
-                .put("amount", CurrencyFormatter.toDecimal(txn.getValue(), txn.getAccount().getCurrencyType()))
-                .put("account", txn.getAccount().getFullAccountName())
-                .put("account_id", txn.getAccount().getUUID());
+        JsonArrayBuilder txnsArray = new JsonArrayBuilder();
+        for (int i = page.offset; i < matches.size() && !page.isPastWindow(i); i++) {
+            txnsArray.addObject(txnToJson(matches.get(i)));
+        }
 
-            // Status mapping
-            String status = "Uncleared";
-            byte s = txn.getStatus();
-            if (s == AbstractTxn.STATUS_CLEARED) status = "Cleared";
-            else if (s == AbstractTxn.STATUS_RECONCILING) status = "Reconciling";
-            txnObj.put("status", status);
+        return textResponse(PagedResult.of("transactions", txnsArray, matches.size(), page).build());
+    }
 
-            // Tags
-            java.util.List<String> keywords = txn.getKeywords();
-            if (keywords != null && !keywords.isEmpty()) {
-                JsonArrayBuilder tagArray = new JsonArrayBuilder();
-                for (String kw : keywords) tagArray.add(kw);
-                txnObj.putArray("tags", tagArray);
-            }
+    private boolean matchesFilters(AbstractTxn txn, java.util.Set<String> accountIds,
+                                   String categoryId, String payeeMatch) {
+        if (accountIds != null && !accountIds.contains(txn.getAccount().getUUID())) {
+            return false;
+        }
 
-            // Check number
-            String checkNum = txn.getCheckNumber();
-            if (checkNum != null && !checkNum.trim().isEmpty()) {
-                txnObj.put("check_number", checkNum);
-            }
-
+        // Category filter usually applies to the 'other' side of a ParentTxn
+        if (categoryId != null) {
+            boolean matchesCategory = false;
             if (txn instanceof ParentTxn) {
                 ParentTxn p = (ParentTxn) txn;
-                txnObj.put("payee", p.getDescription());
-                txnObj.put("memo", p.getMemo());
-                
-                if (p.getSplitCount() > 0) {
-                    JsonArrayBuilder splitsArray = new JsonArrayBuilder();
-                    for (int i = 0; i < p.getSplitCount(); i++) {
-                        SplitTxn split = p.getSplit(i);
-                        splitsArray.addObject(new JsonObjectBuilder()
-                            .put("category", split.getAccount().getFullAccountName())
-                            .put("category_id", split.getAccount().getUUID())
-                            .put("amount", CurrencyFormatter.toDecimal(split.getValue(), split.getAccount().getCurrencyType()))
-                            .put("memo", split.getDescription()));
-                    }
-                    txnObj.putArray("splits", splitsArray);
-                    
-                    if (p.getSplitCount() == 1) {
-                        txnObj.put("category", p.getSplit(0).getAccount().getFullAccountName());
-                        txnObj.put("category_id", p.getSplit(0).getAccount().getUUID());
-                    } else {
-                        txnObj.put("category", "-- Split --");
+                for (int i = 0; i < p.getSplitCount(); i++) {
+                    if (categoryId.equals(p.getSplit(i).getAccount().getUUID())) {
+                        matchesCategory = true;
+                        break;
                     }
                 }
             } else if (txn instanceof SplitTxn) {
-                SplitTxn sTxn = (SplitTxn) txn;
-                txnObj.put("payee", sTxn.getParentTxn().getDescription());
-                txnObj.put("memo", sTxn.getDescription());
-                txnObj.put("category", sTxn.getParentTxn().getAccount().getFullAccountName());
-                txnObj.put("category_id", sTxn.getParentTxn().getAccount().getUUID());
+                if (categoryId.equals(((SplitTxn) txn).getParentTxn().getAccount().getUUID())) {
+                    matchesCategory = true;
+                }
             }
-
-            txnsArray.addObject(txnObj);
-            count++;
+            if (!matchesCategory) return false;
         }
 
-        return new JsonObjectBuilder()
-            .putArray("content", new JsonArrayBuilder()
-                .addObject(new JsonObjectBuilder()
-                    .put("type", "text")
-                    .put("text", txnsArray.build())))
-            .put("isError", false)
-            .build();
+        if (payeeMatch != null) {
+            String payee = payeeOf(txn);
+            if (payee == null || !payee.toLowerCase().contains(payeeMatch)) return false;
+        }
+        return true;
     }
 
+    /**
+     * Converts a single transaction to JSON.
+     * Extracted for unit testing without a FeatureModuleContext.
+     */
+    public JsonObjectBuilder txnToJson(AbstractTxn txn) {
+        JsonObjectBuilder txnObj = new JsonObjectBuilder()
+            .put("id", txn.getUUID())
+            .put("date", DateUtil.encodeIsoDate(txn.getDateInt()))
+            .put("amount", CurrencyFormatter.toDecimal(txn.getValue(), txn.getAccount().getCurrencyType()))
+            .put("account", txn.getAccount().getFullAccountName())
+            .put("account_id", txn.getAccount().getUUID())
+            .put("status", statusName(txn.getStatus()))
+            .put("source", sourceName(txn.wasDownloaded()));
+
+        // Tags
+        java.util.List<String> keywords = txn.getKeywords();
+        if (keywords != null && !keywords.isEmpty()) {
+            JsonArrayBuilder tagArray = new JsonArrayBuilder();
+            for (String kw : keywords) tagArray.add(kw);
+            txnObj.putArray("tags", tagArray);
+        }
+
+        String checkNum = txn.getCheckNumber();
+        if (checkNum != null && !checkNum.trim().isEmpty()) {
+            txnObj.put("cheque_number", checkNum);
+        }
+
+        addAuditFields(txnObj, txn);
+
+        if (txn instanceof ParentTxn) {
+            ParentTxn p = (ParentTxn) txn;
+            txnObj.put("payee", p.getDescription());
+            txnObj.put("memo", p.getMemo());
+
+            if (p.getSplitCount() > 0) {
+                JsonArrayBuilder splitsArray = new JsonArrayBuilder();
+                for (int i = 0; i < p.getSplitCount(); i++) {
+                    SplitTxn split = p.getSplit(i);
+                    splitsArray.addObject(new JsonObjectBuilder()
+                        .put("category", split.getAccount().getFullAccountName())
+                        .put("category_id", split.getAccount().getUUID())
+                        .put("amount", CurrencyFormatter.toDecimal(split.getValue(), split.getAccount().getCurrencyType()))
+                        .put("memo", split.getDescription()));
+                }
+                txnObj.putArray("splits", splitsArray);
+
+                if (p.getSplitCount() == 1) {
+                    txnObj.put("category", p.getSplit(0).getAccount().getFullAccountName());
+                    txnObj.put("category_id", p.getSplit(0).getAccount().getUUID());
+                } else {
+                    txnObj.put("category", "-- Split --");
+                }
+            }
+        } else if (txn instanceof SplitTxn) {
+            SplitTxn sTxn = (SplitTxn) txn;
+            txnObj.put("payee", sTxn.getParentTxn().getDescription());
+            txnObj.put("memo", sTxn.getDescription());
+            txnObj.put("category", sTxn.getParentTxn().getAccount().getFullAccountName());
+            txnObj.put("category_id", sTxn.getParentTxn().getAccount().getUUID());
+        }
+
+        return txnObj;
+    }
+
+    /**
+     * Adds the fields that answer "where did this row come from and when was it touched".
+     */
+    private void addAuditFields(JsonObjectBuilder txnObj, AbstractTxn txn) {
+        long entered = txn.getDateEntered();
+        if (entered > 0) txnObj.put("date_entered", DateUtil.encodeIsoDateTime(entered));
+
+        long modified = txn.getSyncTimestamp();
+        if (modified > 0) txnObj.put("last_modified", DateUtil.encodeIsoDateTime(modified));
+
+        String reconciled = reconciledDate(txn.getParameter(PARAM_RECONCILED_DATE, null));
+        if (reconciled != null) txnObj.put("reconciled_date", reconciled);
+
+        String reconciledAsOf = reconciledDate(txn.getParameter(PARAM_RECONCILED_AS_OF, null));
+        if (reconciledAsOf != null) txnObj.put("reconciled_as_of_date", reconciledAsOf);
+
+        String fitid = txn.getFiTxnId(0);
+        if (fitid != null && !fitid.trim().isEmpty()) txnObj.put("fitid", fitid);
+
+        String fiId = txn.getFIID();
+        if (fiId != null && !fiId.trim().isEmpty()) txnObj.put("fi_id", fiId);
+
+        String reminderId = txn.getParameter(PARAM_REMINDER_ID, null);
+        if (reminderId != null && !reminderId.trim().isEmpty()) {
+            txnObj.put("created_by_reminder_id", reminderId);
+        }
+    }
+
+    /** Chronological, with stable tie-breaks so that offset paging is repeatable. */
+    private static int compareForPaging(AbstractTxn a, AbstractTxn b) {
+        int byDate = Integer.compare(a.getDateInt(), b.getDateInt());
+        if (byDate != 0) return byDate;
+        int byEntered = Long.compare(a.getDateEntered(), b.getDateEntered());
+        if (byEntered != 0) return byEntered;
+        return String.valueOf(a.getUUID()).compareTo(String.valueOf(b.getUUID()));
+    }
+
+    private static String payeeOf(AbstractTxn txn) {
+        if (txn instanceof ParentTxn) return ((ParentTxn) txn).getDescription();
+        if (txn instanceof SplitTxn) return ((SplitTxn) txn).getParentTxn().getDescription();
+        return null;
+    }
+
+    /** Maps Moneydance's stored clearing status to the names used in the register. */
+    public static String statusName(byte status) {
+        if (status == AbstractTxn.STATUS_CLEARED) return "Cleared";
+        if (status == AbstractTxn.STATUS_RECONCILING) return "Reconciling";
+        return "Uncleared";
+    }
+
+    public static String sourceName(boolean wasDownloaded) {
+        return wasDownloaded ? "downloaded" : "manual";
+    }
+
+    /**
+     * Normalises the reconcile date Moneydance stores as a free-form string.
+     * Values that are plain YYYYMMDD dates become ISO dates; anything else is
+     * returned untouched rather than guessed at.
+     */
+    public static String reconciledDate(String stored) {
+        if (stored == null) return null;
+        String trimmed = stored.trim();
+        if (trimmed.isEmpty() || "0".equals(trimmed)) return null;
+
+        if (trimmed.length() == 8 && trimmed.chars().allMatch(Character::isDigit)) {
+            String iso = DateUtil.encodeIsoDate(Integer.parseInt(trimmed));
+            if (!iso.isEmpty()) return iso;
+        }
+        return trimmed;
+    }
 }

@@ -32,6 +32,19 @@ public interface McpTool {
     String execute(String paramsJson, FeatureModuleContext context);
 
     /**
+     * Helper to wrap a JSON payload in the MCP tool result envelope.
+     */
+    default String textResponse(String json) {
+        return new JsonObjectBuilder()
+            .putArray("content", new JsonArrayBuilder()
+                .addObject(new JsonObjectBuilder()
+                    .put("type", "text")
+                    .put("text", json)))
+            .put("isError", false)
+            .build();
+    }
+
+    /**
      * Helper to create a standardized error response.
      */
     default String errorResponse(String message) {

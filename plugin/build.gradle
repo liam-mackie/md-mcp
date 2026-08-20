@@ -18,12 +18,44 @@ repositories {
     mavenCentral()
 }
 
+// Locate the Moneydance devkit JARs. By default they are loaded from plugin/lib/,
+// either directly or inside the extracted devkit archive
+// (plugin/lib/moneydance-devkit-5.1/lib/). An alternative directory can be supplied
+// with -Pdevkit_dir=... or the MD_DEVKIT_DIR environment variable, which is useful
+// when the only copy of the current API on the machine is the installed application.
+def devkitSearchDirs = ['lib/moneydance-devkit-5.1/lib', 'lib']
+def devkitOverride = project.findProperty('devkit_dir') ?: System.getenv('MD_DEVKIT_DIR')
+if (devkitOverride) devkitSearchDirs = [devkitOverride] + devkitSearchDirs
+
+def resolveDir = { dir -> file(dir).isAbsolute() ? file(dir) : file("${projectDir}/${dir}") }
+
+// The two JARs are looked up separately, and the first directory holding each one
+// wins. An override can therefore supply just the model classes — the installed
+// Moneydance, say — while the signing tool still comes from plugin/lib.
+def findDevkitJar = { String... names ->
+    devkitSearchDirs
+        .collect { dir -> names.collect { new File(resolveDir(dir), it) } }
+        .flatten()
+        .find { it.exists() }
+}
+
+def modelJar = findDevkitJar('moneydance-dev.jar', 'moneydance.jar')
+def adminJar = findDevkitJar('extadmin.jar')
+def devkitJars = files([modelJar, adminJar].findAll { it != null })
+
+if (modelJar == null) {
+    logger.warn('WARNING: no Moneydance model JAR found (moneydance-dev.jar). See docs/development.md.')
+}
+if (adminJar == null) {
+    logger.warn('WARNING: extadmin.jar not found, so the extension cannot be signed. See docs/development.md.')
+}
+if (modelJar != null) {
+    logger.lifecycle("Moneydance devkit: ${devkitJars.files.collect { it.absolutePath }.join(', ')}")
+}
+
 dependencies {
     // Moneydance devkit (local JARs) — compileOnly so they don't get bundled
-    compileOnly files(
-        'lib/moneydance-devkit-5.1/lib/moneydance-dev.jar',
-        'lib/moneydance-devkit-5.1/lib/extadmin.jar'
-    )
+    compileOnly devkitJars
     compileOnly 'org.jetbrains.kotlin:kotlin-stdlib:1.9.23'
 
     // We use JDK's built-in java.net.ServerSocket for the HTTP layer
@@ -33,10 +65,7 @@ dependencies {
     // Testing dependencies
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
-    testImplementation files(
-        'lib/moneydance-devkit-5.1/lib/moneydance-dev.jar',
-        'lib/moneydance-devkit-5.1/lib/extadmin.jar'
-    )
+    testImplementation devkitJars
     testImplementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.23'
 }
 
@@ -81,10 +110,7 @@ task mxt(type: Jar) {
 // Generate signing keys (run once)
 task genKeys(type: JavaExec) {
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
-    classpath = files(
-        'lib/moneydance-devkit-5.1/lib/extadmin.jar',
-        'lib/moneydance-devkit-5.1/lib/moneydance-dev.jar'
-    ) + configurations.testRuntimeClasspath
+    classpath = devkitJars + configurations.testRuntimeClasspath
     mainClass = 'com.moneydance.admin.KeyAdmin'
     args = ['genkey', privKeyFile, 'pub_key']
     standardInput = System.in
@@ -93,23 +119,37 @@ task genKeys(type: JavaExec) {
 // Sign the extension
 task signExt(type: JavaExec, dependsOn: mxt) {
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
-    classpath = files(
-        'lib/moneydance-devkit-5.1/lib/extadmin.jar',
-        'lib/moneydance-devkit-5.1/lib/moneydance-dev.jar'
-    ) + configurations.testRuntimeClasspath
+    classpath = devkitJars + configurations.testRuntimeClasspath
     mainClass = 'com.moneydance.admin.KeyAdmin'
     args = ['signextjar', privKeyFile, privKeyId, extId, "dist/${extId}.mxt"]
     standardInput = System.in
 
     doLast {
-        // The signing tool creates s-<extId>.mxt in the working directory
-        def signedFile = file("s-${extId}.mxt")
+        // KeyAdmin writes s-<extId>.mxt beside the file it signed, which is dist/.
+        // Older devkits put it in the working directory, so both are checked.
         def targetFile = file("dist/${extId}.mxt")
-        if (signedFile.exists()) {
-            targetFile.delete()
-            signedFile.renameTo(targetFile)
-            println "Signed extension: ${targetFile.absolutePath}"
+        def signedFile = [file("dist/s-${extId}.mxt"), file("s-${extId}.mxt")].find { it.exists() }
+
+        if (signedFile == null) {
+            throw new GradleException("Signing produced no s-${extId}.mxt, so dist/${extId}.mxt is unsigned. " +
+                "Check the passphrase and that ${privKeyFile} exists.")
         }
+
+        targetFile.delete()
+        if (!signedFile.renameTo(targetFile)) {
+            throw new GradleException("Could not move ${signedFile} to ${targetFile}")
+        }
+
+        // The signature is a dict inside the module's own package; without it the
+        // archive is just a jar, and Moneydance will refuse to load it.
+        def signed = new java.util.zip.ZipFile(targetFile).withCloseable { zip ->
+            zip.entries().any { it.name.endsWith('signature.dict') }
+        }
+        if (!signed) {
+            throw new GradleException("${targetFile} has no signature.dict, so it is not signed.")
+        }
+
+        println "Signed extension: ${targetFile.absolutePath}"
     }
 }
 

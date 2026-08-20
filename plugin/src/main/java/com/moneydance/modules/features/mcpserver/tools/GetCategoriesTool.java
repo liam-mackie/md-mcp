@@ -18,7 +18,8 @@ public class GetCategoriesTool implements McpTool {
 
     @Override
     public String getDescription() {
-        return "Lists all income and expense categories.";
+        return "Lists all income and expense categories with their ids and full paths. Use it to find the "
+            + "category_id that create_transaction, update_transaction and the reminder tools expect.";
     }
 
     @Override

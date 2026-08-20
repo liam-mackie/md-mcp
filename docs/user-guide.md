@@ -47,6 +47,44 @@ Once configured, you can ask your AI assistant questions like:
 - *"Show me my 5 most recent transactions in my 'Groceries' category."*
 - *"Analyze my investment performance since January 1st."*
 
+## ✍️ Letting an Agent Change Your Data
+
+The bridge is read-only when it starts. If you want an agent to record, correct or reconcile transactions, you
+have to turn writing on yourself.
+
+1. In Moneydance, go to **Extensions** → **AI Agent Bridge (MCP)**.
+2. Tick **Allow AI agents to change this file** and confirm the warning.
+3. Writing switches itself off again when you close the data file, and after restarting Moneydance.
+
+### What protects you
+
+- **Nothing happens on the first try.** Every write tool describes what it would do and stops. The agent has to
+  ask again, explicitly, to apply it. Ask to see the preview before you approve anything.
+- **Deletions and large batches need a second step.** They only go through with a one-use token issued by the
+  preview, which expires after ten minutes and stops working if your data changed in the meantime.
+- **A backup is taken first.** Before the first change of a session, your data folder is copied to
+  `moneydance-mcp-backups` next to your data file. If that copy fails, the change is refused.
+- **Undo works.** Each call, including a batch of hundreds of transactions, is one entry in **Edit → Undo**.
+
+### Restoring a backup
+
+1. Quit Moneydance.
+2. Unzip the archive from `moneydance-mcp-backups` over your data folder, replacing what is there.
+3. Reopen Moneydance.
+
+The archive is a byte-for-byte copy, so if your data file is encrypted the backup is too.
+
+### Things worth knowing
+
+- Amounts are written the way the register shows them: money leaving an account is negative, and split lines
+  must add up to the transaction total. A mismatch is refused rather than guessed at.
+- Marking a reminder occurrence as committed or skipped also covers every earlier occurrence. That is how
+  Moneydance stores it, and the preview tells you how many dates are affected.
+- Reconciling reports the difference and can post a balancing entry, but it does not tick transactions off:
+  use the status tool for that first.
+
+---
+
 ## 🚀 AI Automation Skills
 
 "Skills" are advanced prompts or workflows that help the AI perform complex audits (like identifying subscriptions or prepping for taxes) by chaining multiple MCP tool calls together.

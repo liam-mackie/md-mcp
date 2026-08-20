@@ -45,6 +45,9 @@ public class Main extends FeatureModule {
 
         switch (appEvent) {
             case "md:file:opened":
+                // A different file may have been opened, so any unlock and any
+                // backup taken for the previous one no longer apply.
+                com.moneydance.modules.features.mcpserver.write.WriteAccess.reset();
                 // Data file is now open — start the MCP server
                 serverManager.start();
                 // Automatically ensure bridge script is deployed
@@ -59,7 +62,8 @@ public class Main extends FeatureModule {
                 break;
 
             case "md:file:closing":
-                // Data file is about to close — stop the MCP server
+                // Data file is about to close — stop the MCP server and re-lock writing
+                com.moneydance.modules.features.mcpserver.write.WriteAccess.reset();
                 serverManager.stop();
                 break;
 
@@ -101,6 +105,7 @@ public class Main extends FeatureModule {
     @Override
     public void unload() {
         log("unload() called — shutting down MCP server");
+        com.moneydance.modules.features.mcpserver.write.WriteAccess.reset();
         if (serverManager != null) {
             serverManager.stop();
         }
